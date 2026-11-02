@@ -1,5 +1,6 @@
 #include "game/PlayState.hpp"
 #include "simulation/CombatRules.hpp"
+#include "ui/OrderOverlay.hpp"
 
 #include "app/GameEvents.hpp"
 #include "core/EventBus.hpp"
@@ -474,6 +475,7 @@ void PlayState::updateGameplayHud(Renderer& renderer, const Player* player) cons
             session_.world(), selectedEntity_, selectedUnits_, context_.definitions, true);
     } else if (!selectedUnits_.empty() && !sameType) {
         hud = EntityHudModelBuilder::build(session_.world(), selectedEntity_, selectedUnits_, context_.definitions);
+        if (viewMode_ == ViewMode::strategy) appendUnitCommandActions(*hud, selectedUnits_);
     } else if (selected && selected->authority.owner == localPlayer_) {
         hud = selected->archetype.value == "construction_drone" ? buildConstructionHudModel(*selected, player)
                                                                   : buildEntityActionHudModel(*selected, player);
@@ -513,17 +515,20 @@ void PlayState::updateGameplayHud(Renderer& renderer, const Player* player) cons
                 actionColumn = 0;
             }
         };
+        if (!hud->selectionGroups.empty()) entityInfo << "<div class='selection-filters'>";
         for (const HudSelectionGroupModel& group : hud->selectionGroups) {
             const std::string id = "selection." + group.archetype;
             focus.push_back(id); actions.push_back(id);
-            beginAction();
-            entity << "<button id='" << escapeRml(id) << "' class='selection-group'><img src='"
+            entityInfo << "<button id='" << escapeRml(id) << "' class='selection-group'><img src='"
                    << hudIcon(group.icon) << "'/><span class='selection-count'>" << group.count
                    << "</span><span class='action-name'>" << escapeRml(group.name) << "</span></button>";
-            endAction();
         }
+        if (!hud->selectionGroups.empty()) entityInfo << "</div>";
         if (actionColumn != 0) { entity << "</div>"; actionColumn = 0; }
-        for (const bool construction : {false, true}) {
+        const bool hasConstruction = std::any_of(hud->actions.begin(), hud->actions.end(), [](const auto& action) {
+            return action.id.starts_with("construct.");
+        });
+        for (const bool construction : {hasConstruction, !hasConstruction}) {
             const bool hasGroup = std::any_of(hud->actions.begin(), hud->actions.end(), [&](const auto& action) {
                 return action.id.starts_with("construct.") == construction;
             });
@@ -531,13 +536,17 @@ void PlayState::updateGameplayHud(Renderer& renderer, const Player* player) cons
             entity << "<div class='action-heading'>" << Text::get(construction ? "entity_hud.group_construction" : "entity_hud.group_commands") << "</div>";
             for (const HudActionModel& action : hud->actions) {
                 if (action.id.starts_with("construct.") != construction) continue;
+                if (action.id == "stance.aggressive" && actionColumn != 0) {
+                    entity << "</div>";
+                    actionColumn = 0;
+                }
                 const std::string id = "action." + action.id;
                 if (action.enabled) { focus.push_back(id); actions.push_back(id); }
                 beginAction();
                 entity << "<button id='" << escapeRml(id) << "' class='action"
                        << (action.active ? " active" : "") << (action.enabled ? "" : " unavailable") << "'"
                        << "><img src='" << hudIcon(action.icon) << "'/><span class='action-name'>" << escapeRml(action.name) << "</span>";
-                if (hudShortcuts_.size() < 12) {
+                if ((!hasConstruction || construction) && hudShortcuts_.size() < 12) {
                     const auto index = hudShortcuts_.size();
                     hudShortcuts_.push_back(action.enabled ? id : std::string{});
                     entity << "<span class='action-hotkey'>"
@@ -700,6 +709,8 @@ EntityHudModel PlayState::buildConstructionHudModel(const Entity& selected,
                           context_.definitions,
                           localPlayer_,
                           actionTargets(selected.id, selectedUnits_));
+    if (viewMode_ == ViewMode::strategy)
+        appendUnitCommandActions(hud, actionTargets(selected.id, selectedUnits_));
     for (const std::string& building : context_.definitions.matchRules().buildPalette) {
         const RecipeDefinition* recipe =
             context_.definitions.recipe(RecipeId{"construct." + building});
@@ -744,6 +755,64 @@ EntityHudModel PlayState::buildConstructionHudModel(const Entity& selected,
     return hud;
 }
 
+void PlayState::appendCombatStanceActions(EntityHudModel& hud, const std::vector<EntityId>& targets) const {
+    std::vector<const Entity*> armed;
+    for (const auto id : targets) {
+        const auto* unit = session_.world().findEntity(id);
+        if (unit && canReceiveTacticalOrder(context_.definitions, *unit, localPlayer_, TacticalOrderKind::attack))
+            armed.push_back(unit);
+    }
+    if (armed.empty()) return;
+    for (const auto stance : {CombatStance::aggressive, CombatStance::defensive, CombatStance::holdFire}) {
+        const auto name = stance == CombatStance::aggressive ? "aggressive" : stance == CombatStance::defensive ? "defensive" : "hold_fire";
+        HudActionModel action;
+        action.id = std::string{"stance."} + name;
+        action.name = Text::get(action.id);
+        action.description = Text::get(action.id + ".description");
+        action.icon = stance == CombatStance::aggressive ? "order_attack_v2" : stance == CombatStance::defensive ? "order_hold_v2" : "order_stop_v2";
+        action.active = std::all_of(armed.begin(), armed.end(), [&](const Entity* unit) {
+            return unit->unitControl.combatStance == stance;
+        });
+        hud.actions.push_back(std::move(action));
+    }
+}
+
+void PlayState::appendUnitCommandActions(EntityHudModel& hud, const std::vector<EntityId>& targets) const {
+    const auto eligible = [&](TacticalOrderKind kind) {
+        return std::any_of(targets.begin(), targets.end(), [&](EntityId id) {
+            const auto* unit = session_.world().findEntity(id);
+            return unit && canReceiveTacticalOrder(context_.definitions, *unit, localPlayer_, kind);
+        });
+    };
+    if (eligible(TacticalOrderKind::move)) {
+        for (const auto id : {"move_order", "attack_order", "hold_position", "stop"}) {
+            if (std::string_view{id} == "attack_order" && !eligible(TacticalOrderKind::attack)) continue;
+            HudActionModel action;
+            action.id = std::string{"order."} + id;
+            action.name = Text::get(std::string{"orders.label."} + id);
+            action.description = Text::get(std::string{"orders.description."} + id) + "\n" + config_.keybinds.label(id);
+            action.icon = std::string_view{id} == "stop" ? "order_stop_v2"
+                        : std::string_view{id} == "hold_position" ? "order_hold_v2"
+                        : std::string_view{id} == "attack_order" ? "order_attack_v2" : "order_move_v2";
+            action.active = (std::string_view{id} == "attack_order" && targetingOrder_ == TacticalOrderKind::attackMove) ||
+                            (std::string_view{id} == "move_order" && targetingOrder_ == TacticalOrderKind::move);
+            hud.actions.push_back(std::move(action));
+        }
+        for (const auto style : {FormationStyle::loose,FormationStyle::line,FormationStyle::spread}) {
+            const auto name=style==FormationStyle::loose ? "loose" : style==FormationStyle::line ? "line" : "spread";
+            HudActionModel action;
+            action.id=std::string{"formation."}+name;
+            action.name=Text::get(action.id);
+            action.description=Text::get("formation.drag_hint");
+            action.icon=std::string{"formation_"}+name;
+            action.active=formationStyle_==style;
+            hud.actions.push_back(std::move(action));
+        }
+        appendCombatStanceActions(hud, targets);
+        if (targetingOrder_) hud.footer = Text::get("orders.target_hint");
+    }
+}
+
 EntityHudModel PlayState::buildEntityActionHudModel(const Entity& selected,
                                                     const Player* player) const {
     EntityHudModel hud = EntityHudModelBuilder::build(
@@ -751,6 +820,9 @@ EntityHudModel PlayState::buildEntityActionHudModel(const Entity& selected,
     const std::vector<EntityId> targets = actionTargets(selected.id, selectedUnits_);
     const auto producerRecipes = context_.definitions.recipesForProducer(selected.archetype.value);
     const bool trainsUnits = context_.definitions.producesUnits(selected);
+    if (viewMode_ == ViewMode::strategy) appendUnitCommandActions(hud, targets);
+    if (selected.unitControl)
+        hud.stats.push_back({Text::get("orders.queue"), std::to_string(selected.unitControl.orderQueue.size()), "status_queue"});
     if (trainsUnits) {
         hud.stats.push_back({Text::get("production.rally.label"),
                              Text::format(selected.production.rallyPoint ? "production.rally.set"
@@ -974,6 +1046,15 @@ bool PlayState::handleGameplayHudAction(const std::string& action) {
     if (!action.starts_with("action.")) return false;
     const std::string id = action.substr(7);
     const auto targets = actionTargets(selectedEntity_, selectedUnits_);
+    if (id.starts_with("order.")) { handleSelectionShortcut(id.substr(6)); return true; }
+    if (id == "stance.aggressive" || id == "stance.defensive" || id == "stance.hold_fire") {
+        handleSelectionShortcut(id);
+        return true;
+    }
+    if (id.starts_with("formation.")) {
+        formationStyle_=id=="formation.line" ? FormationStyle::line : id=="formation.spread" ? FormationStyle::spread : FormationStyle::loose;
+        return true;
+    }
     if (selected->archetype.value == "construction_drone" && !id.starts_with("delivery-output:")) {
         cancelConstructionPlacement();
         constructionRecipeId_ = id;
@@ -1069,9 +1150,44 @@ void PlayState::handleSelectionShortcut(std::string_view action) {
         select(controlGroups_.at(std::stoul(std::string{action.substr(6)}) - 1), false);
         return;
     }
+    if (action == "attack_order" || action == "move_order") {
+        const auto kind = action == "attack_order" ? TacticalOrderKind::attackMove : TacticalOrderKind::move;
+        if (std::none_of(selected.begin(), selected.end(), [&](EntityId id) {
+            const auto* unit = session_.world().findEntity(id);
+            return unit && canReceiveTacticalOrder(context_.definitions, *unit, localPlayer_, kind);
+        })) return;
+        targetingOrder_ = kind;
+        return;
+    }
+    if (action == "stance.aggressive" || action == "stance.defensive" || action == "stance.hold_fire") {
+        const auto stance = action == "stance.aggressive" ? CombatStance::aggressive :
+                            action == "stance.defensive" ? CombatStance::defensive : CombatStance::holdFire;
+        for (const auto id : selected)
+            session_.submit({localPlayer_, nextCommandSequence_++, SetCombatStanceCommand{id, stance}});
+        return;
+    }
+    if (action == "hold_position") {
+        for (auto id : selected) {
+            const auto* unit = session_.world().findEntity(id);
+            if (!unit || !canReceiveTacticalOrder(context_.definitions, *unit, localPlayer_, TacticalOrderKind::hold)) continue;
+            session_.submit({localPlayer_, nextCommandSequence_++, TacticalOrderCommand{id, {TacticalOrderKind::hold}, config_.keybinds.held("queue_order", input_)}});
+        }
+        targetingOrder_.reset();
+        return;
+    }
     if (action == "stop") {
-        for (auto id : selected)
+        formationDrag_.reset(); pendingFormationDrag_.reset(); pendingFormation_.reset();
+        formationPreview_.clear(); orderPointerDown_=false;
+        targetingOrder_.reset();
+        pendingTacticalOrder_.reset();
+        pendingMoveScreen_.reset();
+        pendingMoveDestination_.reset();
+        pendingOrderTarget_ = 0;
+        for (auto id : selected) {
+            const auto* unit = session_.world().findEntity(id);
+            if (!unit || !canReceiveTacticalOrder(context_.definitions, *unit, localPlayer_, TacticalOrderKind::move)) continue;
             session_.submit({localPlayer_, nextCommandSequence_++, StopUnitCommand{id}});
+        }
         return;
     }
     if (action == "focus_hub") {
@@ -1141,6 +1257,7 @@ void PlayState::handleEvent(const SDL_Event& event) {
     input_.observe(event);
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
         mousePanning_ = orbiting_ = draggingSelection_ = false;
+        orderPointerDown_=false; formationDrag_.reset(); pendingFormationDrag_.reset(); formationPreview_.clear();
         manualFirePressed_=false;
     }
     const InputContext inputContext = constructionPlacementMode_           ? InputContext::placement
@@ -1261,6 +1378,8 @@ void PlayState::handleEvent(const SDL_Event& event) {
         return;
     }
     if (pressed("possess")) {
+        formationDrag_.reset(); pendingFormationDrag_.reset(); pendingFormation_.reset();
+        formationPreview_.clear(); orderPointerDown_=false;
         if (possessedEntity_ != 0) {
             session_.submit(
                 {localPlayer_, nextCommandSequence_++, ReleaseUnitCommand{possessedEntity_}});
@@ -1286,6 +1405,11 @@ void PlayState::handleEvent(const SDL_Event& event) {
         return;
     }
     if (pressed("pause") || pressed("cancel_placement")) {
+        if (formationDrag_ || pendingFormationDrag_) {
+            formationDrag_.reset(); pendingFormationDrag_.reset(); formationPreview_.clear();
+            orderPointerDown_=false; return;
+        }
+        if (targetingOrder_) { targetingOrder_.reset(); return; }
         if (powerLinkMode_ != PowerLinkMode::none) {
             powerLinkMode_ = PowerLinkMode::none;
             powerLinkSource_ = 0;
@@ -1312,7 +1436,7 @@ void PlayState::handleEvent(const SDL_Event& event) {
         mousePanning_ = false;
         return;
     }
-    if ((pressed("select") || pressed("place")) && viewMode_ == ViewMode::strategy) {
+    if ((pressed("select") || pressed("place")) && viewMode_ == ViewMode::strategy && !targetingOrder_) {
         if (const auto world = minimapWorldAt(eventPoint.x, eventPoint.y)) {
             camera_.focusAt({world->x, camera_.focus().y, world->y});
             draggingSelection_ = false;
@@ -1323,11 +1447,30 @@ void PlayState::handleEvent(const SDL_Event& event) {
         context_.renderer->handleUiEvent(event);
         if (const auto action = context_.renderer->takeUiAction(); action && handleGameplayHudAction(*action))
             return;
+        if (formationDrag_ && released("order") && context_.renderer->pointerOverUi()) {
+            formationDrag_.reset(); formationPreview_.clear(); orderPointerDown_=false;
+            return; // Releasing over a panel cancels; do not leave a stuck drag behind the HUD.
+        }
         if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
              event.type == SDL_EVENT_MOUSE_WHEEL) &&
             context_.renderer->pointerOverUi() && !minimapWorldAt(eventPoint.x, eventPoint.y) &&
             !mousePanning_ && !orbiting_)
             return;
+    }
+    if (formationDrag_ && pressed("select")) {
+        formationDrag_.reset(); formationPreview_.clear(); orderPointerDown_=false; return;
+    }
+    if (targetingOrder_ && pressed("select") && viewMode_ == ViewMode::strategy &&
+        (!context_.renderer || !context_.renderer->pointerOverUi() || minimapWorldAt(eventPoint.x,eventPoint.y))) {
+        pendingTacticalOrder_ = targetingOrder_;
+        pendingOrderQueued_ = config_.keybinds.held("queue_order", input_);
+        if (const auto world = minimapWorldAt(eventPoint.x, eventPoint.y)) {
+            pendingOrderTarget_ = 0;
+            pendingMoveDestination_ = glm::vec3{world->x,0,world->y};
+        } else pendingMoveScreen_ = eventPoint;
+        targetingOrder_.reset();
+        draggingSelection_ = false;
+        return;
     }
     if (event.type == SDL_EVENT_MOUSE_MOTION && constructionPlacementMode_)
         constructionCursorScreen_ = glm::vec2{event.motion.x, event.motion.y};
@@ -1383,31 +1526,69 @@ void PlayState::handleEvent(const SDL_Event& event) {
         return;
     }
     if (!mouseEvent && pressed("order")) {
+        targetingOrder_.reset(); pendingTacticalOrder_.reset();
+        pendingOrderQueued_ = config_.keybinds.held("queue_order", input_);
         pendingMoveScreen_ = eventPoint;
         return;
     }
-    if (pressed("camera_pan") || (mouseEvent && (pressed("order") || pressed("rotate_building")))) {
-        mousePanning_ = pressed("camera_pan");
-        rightDragDistance_ = 0;
-        return;
+    if (pressed("camera_pan")) {
+        mousePanning_=true; return;
     }
-    if (released("camera_pan") ||
-        (mouseEvent && (released("order") || released("rotate_building")))) {
-        mousePanning_ = false;
-        if (rightDragDistance_ < 4) {
-            if (released("rotate_building"))
-                constructionRotationDegrees_ =
-                    std::remainder(constructionRotationDegrees_ + 45.F, 360.F);
-            else if (released("order")) {
-                if (const auto world = minimapWorldAt(eventPoint.x, eventPoint.y)) {
-                    pendingOrderTarget_ = 0;
-                    pendingMoveDestination_ = glm::vec3{world->x, 0, world->y};
-                } else
-                    pendingMoveScreen_ = eventPoint;
-            }
+    if (released("camera_pan")) {
+        mousePanning_=false; return;
+    }
+    if (mouseEvent && pressed("order")) {
+        orderPointerDown_=true;
+        rightDragDistance_=0;
+        if (!constructionPlacementMode_ && powerLinkMode_==PowerLinkMode::none && !minimapWorldAt(eventPoint.x,eventPoint.y)) {
+            std::vector<EntityId> units=selectedUnits_;
+            if (units.empty() && selectedEntity_) units.push_back(selectedEntity_);
+            std::erase_if(units,[&](EntityId id) {
+                const auto* unit=session_.world().findEntity(id);
+                return !unit || !canReceiveTacticalOrder(context_.definitions, *unit, localPlayer_,
+                    targetingOrder_ == TacticalOrderKind::attackMove ? TacticalOrderKind::attackMove : TacticalOrderKind::move);
+            });
+            if (!units.empty() && units.size()<=maximumFormationUnits)
+                formationDrag_=FormationDrag{eventPoint,eventPoint,std::move(units),formationStyle_,
+                    config_.keybinds.held("queue_order",input_),targetingOrder_==TacticalOrderKind::attackMove};
         }
         return;
     }
+    if (mouseEvent && pressed("rotate_building")) { rightDragDistance_=0; return; }
+    if (mouseEvent && released("rotate_building")) {
+        if (rightDragDistance_<6) constructionRotationDegrees_=std::remainder(constructionRotationDegrees_+45.F,360.F);
+        return;
+    }
+    if (mouseEvent && released("order")) {
+        if (!orderPointerDown_) return;
+        orderPointerDown_=false;
+        if (formationDrag_ && glm::length(eventPoint-formationDrag_->start)>=6) {
+            formationDrag_->end=eventPoint;
+            formationDrag_->queued=config_.keybinds.held("queue_order",input_);
+            pendingFormationDrag_=std::move(formationDrag_);
+            formationDrag_.reset();
+            formationPreview_.clear(); targetingOrder_.reset();
+            return;
+        }
+        formationDrag_.reset(); formationPreview_.clear();
+        if (rightDragDistance_<6) {
+            targetingOrder_.reset(); pendingTacticalOrder_.reset();
+            pendingOrderQueued_=config_.keybinds.held("queue_order",input_);
+            if (const auto world=minimapWorldAt(eventPoint.x,eventPoint.y)) {
+                pendingOrderTarget_=0;
+                pendingMoveDestination_=glm::vec3{world->x,0,world->y};
+            } else pendingMoveScreen_=eventPoint;
+        }
+        return;
+    }
+    if (event.type==SDL_EVENT_MOUSE_MOTION && formationDrag_) {
+        formationDrag_->end={event.motion.x,event.motion.y};
+        rightDragDistance_=glm::length(formationDrag_->end-formationDrag_->start);
+        return;
+    }
+    if (event.type==SDL_EVENT_MOUSE_MOTION && (orderPointerDown_ ||
+        config_.keybinds.held("rotate_building",input_)))
+        rightDragDistance_+=std::abs(event.motion.xrel)+std::abs(event.motion.yrel);
     if (event.type == SDL_EVENT_MOUSE_MOTION && viewMode_ == ViewMode::unitControl) {
         thirdPersonCamera_.orbit(event.motion.xrel, event.motion.yrel);
         return;
@@ -1419,7 +1600,6 @@ void PlayState::handleEvent(const SDL_Event& event) {
     if (event.type == SDL_EVENT_MOUSE_MOTION && mousePanning_ && viewMode_ == ViewMode::strategy) {
         rightDragDistance_ += std::abs(event.motion.xrel) + std::abs(event.motion.yrel);
         camera_.dragPan(event.motion.xrel, event.motion.yrel);
-        camera_.orbit(event.motion.xrel, event.motion.yrel);
         return;
     }
     if (event.type == SDL_EVENT_MOUSE_MOTION && draggingSelection_ &&
@@ -1442,7 +1622,8 @@ void PlayState::handleEvent(const SDL_Event& event) {
     for (const auto& action : inputActions())
         if ((action.id == "focus_hub" || action.id == "idle_drone" ||
              action.id == "all_idle_drones" || action.id == "copy_building" ||
-             action.id == "stop" || action.id.starts_with("group_") ||
+             action.id == "stop" || action.id == "attack_order" || action.id == "move_order" ||
+             action.id == "hold_position" || action.id.starts_with("stance.") || action.id.starts_with("group_") ||
              action.id.starts_with("assign_group_")) &&
             pressed(action.id)) {
             handleSelectionShortcut(action.id);
@@ -1621,6 +1802,10 @@ void PlayState::update(float deltaSeconds) {
         pendingMoveDestination_.reset();
         pendingOrderTarget_ = 0;
     }
+    if (pendingFormation_) {
+        session_.submit({localPlayer_,nextCommandSequence_++,std::move(*pendingFormation_)});
+        pendingFormation_.reset();
+    }
     if (pendingMoveDestination_) {
         const glm::vec3 destination = *pendingMoveDestination_;
         pendingMoveDestination_.reset();
@@ -1628,7 +1813,7 @@ void PlayState::update(float deltaSeconds) {
         context_.events.enqueue(AudioEvent{AudioCue::moveOrder});
         const auto order = [&](EntityId id) {
             const Entity* producer = session_.world().findEntity(id);
-            if (producer && producer->authority.owner == localPlayer_ &&
+            if (!pendingTacticalOrder_ && producer && producer->authority.owner == localPlayer_ &&
                 context_.definitions.producesUnits(*producer)) {
                 session_.submit(
                     {localPlayer_,
@@ -1637,7 +1822,12 @@ void PlayState::update(float deltaSeconds) {
             } else if (const Entity* entity = producer;
                        entity && entity->authority.owner == localPlayer_ && entity->unitControl &&
                        entity->authority.directController == 0) {
-                if (target && target->processor && target->authority.owner == localPlayer_ &&
+                if (pendingTacticalOrder_) {
+                    const bool enemy = target && validCombatTarget(context_.definitions, session_.players(), *entity, *target);
+                    const auto kind = *pendingTacticalOrder_ == TacticalOrderKind::attackMove && enemy ? TacticalOrderKind::attack : *pendingTacticalOrder_;
+                    if (!canReceiveTacticalOrder(context_.definitions, *entity, localPlayer_, kind)) return;
+                    session_.submit({localPlayer_, nextCommandSequence_++, TacticalOrderCommand{id, {kind, destination, enemy ? target->id : 0}, pendingOrderQueued_}});
+                } else if (target && target->processor && target->authority.owner == localPlayer_ &&
                     entity->gatherer) {
                     if (entity->gatherer.carriedAmount > 0.0F)
                         session_.submit({localPlayer_,
@@ -1662,10 +1852,10 @@ void PlayState::update(float deltaSeconds) {
                          target->authority.owner != localPlayer_)
                     session_.submit({localPlayer_,
                                      nextCommandSequence_++,
-                                     AttackEntityCommand{id, target->id}});
+                                     TacticalOrderCommand{id, {TacticalOrderKind::attack, {}, target->id}, pendingOrderQueued_}});
                 else
                     session_.submit(
-                        {localPlayer_, nextCommandSequence_++, MoveUnitCommand{id, destination}});
+                        {localPlayer_, nextCommandSequence_++, TacticalOrderCommand{id, {TacticalOrderKind::move, destination}, pendingOrderQueued_}});
             }
         };
         if (!selectedUnits_.empty())
@@ -1674,6 +1864,8 @@ void PlayState::update(float deltaSeconds) {
         else if (selectedEntity_ != 0)
             order(selectedEntity_);
         pendingOrderTarget_ = 0;
+        pendingTacticalOrder_.reset();
+        pendingOrderQueued_ = false;
     }
     if (pendingUnexploredPlacement_) {
         placementRejection_ = Text::get("placement.unexplored");
@@ -1732,9 +1924,30 @@ void PlayState::update(float deltaSeconds) {
         }
     } else {
         camera_.pan(forward, right, deltaSeconds, running_);
+        const float yaw=static_cast<float>(config_.keybinds.held("camera_rotate_left",input_))-
+                        static_cast<float>(config_.keybinds.held("camera_rotate_right",input_));
+        const float pitch=static_cast<float>(config_.keybinds.held("camera_pitch_up",input_))-
+                          static_cast<float>(config_.keybinds.held("camera_pitch_down",input_));
+        camera_.orbit(yaw*220.F*deltaSeconds,pitch*180.F*deltaSeconds);
     }
     manualFirePressed_ = false;
     session_.update(deltaSeconds);
+    OrderFeedback orderSummary{localPlayer_};
+    for (const auto& outcome : session_.consumeOrderFeedback()) {
+        if (outcome.player != localPlayer_) continue;
+        orderSummary.accepted += outcome.accepted;
+        orderSummary.failed += outcome.failed;
+        orderSummary.unavailable += outcome.unavailable;
+        orderSummary.queueFull += outcome.queueFull;
+    }
+    if (orderSummary.failed || orderSummary.unavailable || orderSummary.queueFull) {
+        std::string message = Text::format("orders.feedback.summary", {std::to_string(orderSummary.accepted)});
+        if (orderSummary.failed) message += " " + Text::format("orders.feedback.failed", {std::to_string(orderSummary.failed)});
+        if (orderSummary.unavailable) message += " " + Text::format("orders.feedback.unavailable", {std::to_string(orderSummary.unavailable)});
+        if (orderSummary.queueFull) message += " " + Text::format("orders.feedback.queue_full", {std::to_string(orderSummary.queueFull)});
+        std::erase_if(hudAlerts_, [](const auto& alert) { return alert.source == 0; });
+        hudAlerts_.push_back({0, std::move(message), 5.F});
+    }
     for (const auto& shot : session_.consumeCombatShots())
         if (context_.renderer)
             particlePresenter_.presentShot(*context_.renderer,
@@ -1917,6 +2130,29 @@ void PlayState::render(Renderer& renderer) const {
     if (viewMode_ == ViewMode::unitControl && possessedEntity_ != 0) {
         if (const Entity* entity = session_.world().findEntity(possessedEntity_)) {
             view = controlledCameraView(renderer,*entity);
+        }
+    }
+    const auto formationCommand=[&](FormationDrag& drag) -> FormationMoveCommand {
+        if (!drag.worldStart) {
+            const auto start=renderer.screenToTerrain(drag.start.x,drag.start.y,view);
+            drag.worldStart=glm::vec2{start.x,start.z};
+        }
+        const auto end=renderer.screenToTerrain(drag.end.x,drag.end.y,view);
+        return {drag.units.front(),drag.units,*drag.worldStart,{end.x,end.z},drag.style,drag.queued,drag.attackMove};
+    };
+    if (pendingFormationDrag_) {
+        pendingFormation_=formationCommand(*pendingFormationDrag_);
+        pendingFormationDrag_.reset();
+    }
+    if (formationDrag_ && glm::length(formationDrag_->end-formationDrag_->start)>=6) {
+        const auto command=formationCommand(*formationDrag_);
+        if (!formationDrag_->plannedEnd || glm::length(command.frontEnd-*formationDrag_->plannedEnd)>.15F ||
+            session_.tick()-formationDrag_->plannedTick>=6 || formationDrag_->terrainRevision!=session_.terrain().placementRevision()) {
+            formationPreview_=planUnitFormation(session_.world(),session_.terrain(),context_.definitions,session_.mapChunksPerSide(),
+                localPlayer_,command.units,command.frontStart,command.frontEnd,command.style,command.attackMove);
+            formationDrag_->plannedEnd=command.frontEnd;
+            formationDrag_->plannedTick=session_.tick();
+            formationDrag_->terrainRevision=session_.terrain().placementRevision();
         }
     }
     if (pendingMoveScreen_) {
@@ -2135,13 +2371,20 @@ void PlayState::render(Renderer& renderer) const {
         renderer.setTerrainFoundations(session_.world().foundations());
         drawScene();
     }
-    if (viewMode_ == ViewMode::strategy)
-        renderer.drawOrderMarkers(session_.world(), selectedEntity_, selectedUnits_, view, localPlayer_);
-    if (!selectedUnits_.empty())
-        for (EntityId selected : selectedUnits_)
-            renderer.drawEntityOutline(session_.world(), selected, view, visibilityPlayer);
-    else if (selectedEntity_ != 0)
-        renderer.drawEntityOutline(session_.world(), selectedEntity_, view, visibilityPlayer);
+    if (formationDrag_ && viewMode_==ViewMode::strategy)
+        renderer.drawUnitFormationPreview(formationPreview_,view);
+    if (viewMode_ == ViewMode::strategy && local)
+        renderer.drawOrderMarkers(buildOrderOverlay(session_.world(), context_.definitions, *local,
+                                                    selectedEntity_, selectedUnits_), view);
+    // Preserve the strategy selection for returning to RTS mode, but hide its outlines
+    // while controlling an entity (the controlled unit's HUD remains available).
+    if (viewMode_ == ViewMode::strategy) {
+        if (!selectedUnits_.empty())
+            for (EntityId selected : selectedUnits_)
+                renderer.drawEntityOutline(session_.world(), selected, view, visibilityPlayer);
+        else if (selectedEntity_ != 0)
+            renderer.drawEntityOutline(session_.world(), selectedEntity_, view, visibilityPlayer);
+    }
     if (hoveredEntity_ != 0 && viewMode_ == ViewMode::strategy) {
         renderer.drawEntityOutline(session_.world(), hoveredEntity_, view, visibilityPlayer);
         const auto* hovered = session_.world().findEntity(hoveredEntity_);
@@ -2161,8 +2404,8 @@ void PlayState::render(Renderer& renderer) const {
     }
     if (powerDebug_)
         renderer.drawPowerRanges(session_.world(), view, localPlayer_);
-    if (powerOverlayVisible_ || powerDebug_)
-        renderer.drawPowerConnections(session_.world(), view, localPlayer_, powerDebug_);
+    if (powerDebug_)
+        renderer.drawPowerPriorityMarkers(session_.world(), view, localPlayer_);
     if (terrainDebug_)
         renderer.drawResourceFieldDebug(session_.resourceLayout(), view);
     if (draggingSelection_ && viewMode_ == ViewMode::strategy)

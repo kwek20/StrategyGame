@@ -1,0 +1,37 @@
+[
+  {
+    "name": "order_move_v2",
+    "symbol": "MOVE command: one bold upward chevron arrow lifting off a small circular destination ring.",
+    "source": "assets/icons/source/generated/order-originals/order_move_v2.png"
+  },
+  {
+    "name": "order_attack_v2",
+    "symbol": "ATTACK command: a bold target reticle with four separated corners and one small central triangular spearhead, orange-red accent in center.",
+    "source": "assets/icons/source/generated/order-originals/order_attack_v2.png"
+  },
+  {
+    "name": "order_hold_v2",
+    "symbol": "HOLD POSITION command: one cyan shield silhouette with two warm orange pause bars inside dark metal frames, a small cyan anchor line beneath.",
+    "source": "assets/icons/source/generated/order-originals/order_hold_v2.png"
+  },
+  {
+    "name": "order_stop_v2",
+    "symbol": "STOP command: one bold square stop symbol, glowing warm orange inset and dark steel edge.",
+    "source": "assets/icons/source/generated/order-originals/order_stop_v2.png"
+  },
+  {
+    "name": "formation_loose",
+    "symbol": "LOOSE FORMATION: exactly six small triangular unit arrowheads pointing up, arranged as two loosely staggered ranks of three, moderate gaps.",
+    "source": "assets/icons/source/generated/order-originals/formation_loose.png"
+  },
+  {
+    "name": "formation_line",
+    "symbol": "LINE FORMATION: exactly five small triangular unit arrowheads pointing up in one precise horizontal row with a thin cyan baseline.",
+    "source": "assets/icons/source/generated/order-originals/formation_line.png"
+  },
+  {
+    "name": "formation_spread",
+    "symbol": "SPREAD FORMATION: exactly five triangular unit arrowheads pointing up, very widely spaced in a shallow W-shaped arrangement with two short outward arrows at the sides.",
+    "source": "assets/icons/source/generated/order-originals/formation_spread.png"
+  }
+]

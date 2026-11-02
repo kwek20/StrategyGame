@@ -36,6 +36,36 @@ glm::vec3 readVector(const rapidjson::Value& object, const char* name) {
     return {object[name][0].GetFloat(), object[name][1].GetFloat(), object[name][2].GetFloat()};
 }
 
+template <class Writer> void writeTacticalOrder(Writer& writer, const TacticalOrder& order) {
+    writer.StartObject();
+    writer.Key("kind"); writer.Uint(static_cast<unsigned>(order.kind));
+    writeVector(writer, "destination", order.destination);
+    writer.Key("target"); writer.Uint64(order.target);
+    writer.Key("facingDegrees");
+    if (order.facingDegrees) writer.Double(*order.facingDegrees); else writer.Null();
+    writer.EndObject();
+}
+TacticalOrder readTacticalOrder(const rapidjson::Value& value) {
+    if (!value.IsObject() || !value.HasMember("kind") || !value["kind"].IsUint() ||
+        value["kind"].GetUint() > static_cast<unsigned>(TacticalOrderKind::hold) ||
+        !value.HasMember("target") || !value["target"].IsUint64())
+        throw std::runtime_error("Invalid tactical order");
+    const auto destination = readVector(value, "destination");
+    if (!std::isfinite(destination.x) || !std::isfinite(destination.y) || !std::isfinite(destination.z))
+        throw std::runtime_error("Invalid tactical order position");
+    const auto kind = static_cast<TacticalOrderKind>(value["kind"].GetUint());
+    if (kind == TacticalOrderKind::attack && value["target"].GetUint64() == 0)
+        throw std::runtime_error("Invalid tactical attack target");
+    if (!value.HasMember("facingDegrees")) throw std::runtime_error("Missing tactical facing");
+    std::optional<float> facing;
+    if (!value["facingDegrees"].IsNull()) {
+        if (!value["facingDegrees"].IsNumber() || !std::isfinite(value["facingDegrees"].GetFloat()) ||
+            std::abs(value["facingDegrees"].GetFloat())>360) throw std::runtime_error("Invalid tactical facing");
+        facing=value["facingDegrees"].GetFloat();
+    }
+    return {kind, destination, value["target"].GetUint64(),facing};
+}
+
 const char* powerPriorityName(PowerPriority priority) {
     switch (priority) {
     case PowerPriority::low: return "low";
@@ -243,6 +273,16 @@ void SaveGame::write(const std::filesystem::path& path,
             writer.Uint(static_cast<unsigned>(entity.unitControl.order));
             writer.Key("orderTarget");
             writer.Uint64(entity.unitControl.orderTarget);
+            writer.Key("tacticalOrder");
+            if (entity.unitControl.tacticalOrder) writeTacticalOrder(writer, *entity.unitControl.tacticalOrder);
+            else writer.Null();
+            writer.Key("orderQueue"); writer.StartArray();
+            for (const auto& order : entity.unitControl.orderQueue) writeTacticalOrder(writer, order);
+            writer.EndArray();
+            writeVector(writer, "engagementAnchor", entity.unitControl.engagementAnchor);
+            writer.Key("tacticalEngaged"); writer.Bool(entity.unitControl.tacticalEngaged);
+            writer.Key("combatStance"); writer.Uint(static_cast<unsigned>(entity.unitControl.combatStance));
+            writer.Key("returningToAnchor"); writer.Bool(entity.unitControl.returningToAnchor);
             writer.Key("constructionQueue");
             writer.StartArray();
             for (auto target : entity.unitControl.constructionQueue)
@@ -681,7 +721,13 @@ SaveData SaveGame::read(const std::filesystem::path& path) {
                     !item.HasMember("order") || !item["order"].IsUint() ||
                     !item.HasMember("orderTarget") || !item["orderTarget"].IsUint64() ||
                     !item.HasMember("constructionQueue") || !item["constructionQueue"].IsArray() ||
-                    item["constructionQueue"].Size() > 1024)
+                    item["constructionQueue"].Size() > 1024 ||
+                    !item.HasMember("tacticalOrder") ||
+                    !item.HasMember("orderQueue") || !item["orderQueue"].IsArray() || item["orderQueue"].Size() > 128 ||
+                    !item.HasMember("tacticalEngaged") || !item["tacticalEngaged"].IsBool() ||
+                    !item.HasMember("combatStance") || !item["combatStance"].IsUint() ||
+                    item["combatStance"].GetUint() > static_cast<unsigned>(CombatStance::holdFire) ||
+                    !item.HasMember("returningToAnchor") || !item["returningToAnchor"].IsBool())
                     throw std::runtime_error("Invalid unit component");
                 entity.unitControl.directInput = {item["directInput"][0].GetFloat(),
                                                   item["directInput"][1].GetFloat()};
@@ -692,12 +738,27 @@ SaveData SaveGame::read(const std::filesystem::path& path) {
                 entity.unitControl.hasStrategicDestination = item["hasDestination"].GetBool();
                 entity.unitControl.order = static_cast<UnitOrderKind>(item["order"].GetUint());
                 entity.unitControl.orderTarget = item["orderTarget"].GetUint64();
+                if (!item["tacticalOrder"].IsNull()) entity.unitControl.tacticalOrder = readTacticalOrder(item["tacticalOrder"]);
+                for (const auto& order : item["orderQueue"].GetArray()) entity.unitControl.orderQueue.push_back(readTacticalOrder(order));
+                entity.unitControl.engagementAnchor = readVector(item, "engagementAnchor");
+                if (!std::isfinite(entity.unitControl.engagementAnchor.x) ||
+                    !std::isfinite(entity.unitControl.engagementAnchor.y) ||
+                    !std::isfinite(entity.unitControl.engagementAnchor.z)) throw std::runtime_error("Invalid engagement anchor");
+                entity.unitControl.tacticalEngaged = item["tacticalEngaged"].GetBool();
+                entity.unitControl.combatStance = static_cast<CombatStance>(item["combatStance"].GetUint());
+                entity.unitControl.returningToAnchor = item["returningToAnchor"].GetBool();
+                if (entity.unitControl.tacticalEngaged && entity.unitControl.tacticalOrder &&
+                    entity.unitControl.tacticalOrder->kind != TacticalOrderKind::attackMove)
+                    throw std::runtime_error("Invalid tactical engagement");
+                if (entity.unitControl.returningToAnchor &&
+                    (entity.unitControl.tacticalEngaged || entity.unitControl.tacticalOrder))
+                    throw std::runtime_error("Invalid combat return");
                 for (const auto& target : item["constructionQueue"].GetArray()) {
                     if (!target.IsUint64() || target.GetUint64() == 0)
                         throw std::runtime_error("Invalid construction queue target");
                     entity.unitControl.constructionQueue.push_back(target.GetUint64());
                 }
-                if (item["order"].GetUint() > static_cast<unsigned>(UnitOrderKind::stranded))
+                if (item["order"].GetUint() > static_cast<unsigned>(UnitOrderKind::holdPosition))
                     throw std::runtime_error("Invalid unit order");
             }
             if (components.HasMember("gatherer")) {
@@ -764,7 +825,7 @@ SaveData SaveGame::read(const std::filesystem::path& path) {
                 if (entity.battery.charge < 0.0F ||
                     entity.battery.charge > entity.battery.capacity ||
                     item["suspendedOrder"].GetUint() >
-                        static_cast<unsigned>(UnitOrderKind::stranded) ||
+                        static_cast<unsigned>(UnitOrderKind::holdPosition) ||
                     item["recoveryReason"].GetUint() >
                         static_cast<unsigned>(BatteryRecoveryReason::chargersOccupied))
                     throw std::runtime_error("Invalid battery state");

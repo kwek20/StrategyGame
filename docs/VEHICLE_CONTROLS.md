@@ -16,7 +16,9 @@ Aircraft bindings remain reserved; this change does not add a flight controller.
 | RMB held | Zoom around the firing location |
 
 Reverse does not rotate the hull toward the camera. Steering has the same nose rotation
-in forward and reverse. Opposing throttle brakes to zero before changing direction.
+in forward and reverse. Positive right input decreases hull yaw in the world coordinate system.
+Strategy selection is retained but its world outlines are hidden during direct control.
+Opposing throttle brakes to zero before changing direction.
 Releasing throttle decelerates quickly. W+S and A+D cancel their respective input axes.
 All driving, firing and zoom bindings are editable under Settings > Keybinds > Vehicles.
 

@@ -12,6 +12,10 @@ void require(bool value, const char* message) {
 } // namespace
 int strategyTestMain() {
     KeyBindings keys;
+    for (const auto* stance : {"stance.aggressive", "stance.defensive", "stance.hold_fire"}) {
+        require(inputAction(stance) && inputAction(stance)->category=="orders", "Stance shortcuts appear in Orders settings");
+        require(!keys.values.at(stance)[0] && !keys.values.at(stance)[1], "Stance defaults avoid existing shortcut conflicts");
+    }
     for (const auto& action : inputActions())
         for (unsigned i = 0; i < 2; ++i)
             require(keys.conflicts(action.id, i, keys.values.at(action.id)[i]).empty(),
@@ -43,6 +47,12 @@ int strategyTestMain() {
     event.key.mod = SDL_KMOD_LSHIFT;
     require(keys.matches("forward", event, InputContext::strategy),
             "Holding a utility modifier does not disable camera movement");
+    event.key.key = SDLK_J;
+    require(keys.matches("attack_order",event,InputContext::strategy),
+            "Attack command remains usable while Shift queues orders");
+    event.key.key = SDLK_K;
+    require(keys.matches("hold_position",event,InputContext::strategy),
+            "Hold position remains usable while Shift queues orders");
     event.key.key = SDLK_1;
     event.key.mod = SDL_KMOD_LCTRL;
     require(keys.matches("assign_group_1", event, InputContext::strategy) &&
@@ -56,7 +66,7 @@ int strategyTestMain() {
     state.observe(event);
     event.key.key = SDLK_LSHIFT;
     state.observe(event);
-    require(keys.held("range_lock", state) && keys.held("repeat_build", state),
+    require(keys.held("range_lock", state) && keys.held("repeat_build", state) && keys.held("queue_order", state),
             "Ctrl and Shift utilities can be combined independently");
     event.type = SDL_EVENT_KEY_UP;
     event.key.key = SDLK_LCTRL;
@@ -73,6 +83,8 @@ int strategyTestMain() {
         "Different input contexts can reuse keys");
     require(!keys.conflicts("camera_orbit", 0, {BindingDevice::drag, SDL_BUTTON_LEFT}).empty(),
             "A selection drag and camera drag cannot share a button");
+    require(!keys.conflicts("camera_pan",0,{BindingDevice::drag,SDL_BUTTON_RIGHT}).empty(),
+            "Right-drag camera motion conflicts with unit order dragging");
     keys.values["range_lock"][1] = {BindingDevice::key, static_cast<int>(SDLK_L)};
     event = {};
     event.type = SDL_EVENT_KEY_DOWN;
@@ -85,7 +97,7 @@ int strategyTestMain() {
         for (unsigned i = 0; i < 2; ++i)
             require(keys.conflicts(action.id, i, keys.values.at(action.id)[i]).empty(),
                     "The grid preset must resolve WASD and rotation conflicts");
-    require(keys.values.at("forward")[0].code == static_cast<int>(SDLK_UP) &&
+    require(keys.values.at("forward")[0].code == static_cast<int>(SDLK_KP_8) &&
                 keys.values.at("unit_forward")[0].code == static_cast<int>(SDLK_W),
             "Grid camera changes must not alter direct-control movement");
     const auto path = std::filesystem::temp_directory_path() / "strategy-key-bindings.json";

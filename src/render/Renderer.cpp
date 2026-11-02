@@ -1,3 +1,4 @@
+#include "simulation/UnitFormation.hpp"
 #include "render/Renderer.hpp"
 
 #include "diagnostics/Logger.hpp"
@@ -12,6 +13,7 @@
 #include "terrain/FoundationOrientation.hpp"
 #include "terrain/SurfaceGeometry.hpp"
 #include "ui/EntityHudModel.hpp"
+#include "ui/OrderOverlay.hpp"
 #include "world/PowerPlacement.hpp"
 #include "world/Vegetation.hpp"
 #include "world/World.hpp"
@@ -23,6 +25,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <set>
+#include <tuple>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1505,7 +1509,7 @@ void Renderer::drawWorld(const World& world,
                 {modelHandle(known.modelKey), rememberedMaterial_, transform, {}, 0.0, tint, -1});
         }
     flushModelCommands(camera);
-    drawPowerCables(world, camera, player);
+    drawPowerCables(world, camera, player, powerOverlayVisible);
     std::vector<glm::vec2> healthBack, healthDamage, healthRemaining, constructionProgress;
     for (const Entity& entity : world.entities()) {
         const bool constructing = entity.construction && !isOperational(entity) &&
@@ -2153,6 +2157,49 @@ void Renderer::drawDetailedDebugHud(const CameraView& camera,
     drawDiagnosticPanel(lines, {0.20F, 0.82F, 0.94F}, 1160.0F);
 }
 
+void Renderer::drawUnitFormationPreview(const std::vector<FormationSlot>& slots, const CameraView& camera) const {
+    if (slots.empty()) return;
+    renderGraph_.enter(RenderPassKind::overlay);
+    RenderPass pass(RenderPassKind::overlay);
+    std::vector<TerrainVertex> vertices;
+    const auto line=[&](glm::vec2 a,glm::vec2 b,glm::vec3 color) {
+        // Subdivide so the destination markers follow hills instead of clipping through them.
+        const int steps=std::max(1,static_cast<int>(std::ceil(glm::length(b-a))));
+        for (int i=0;i<steps;++i)
+            for (float t:{static_cast<float>(i)/steps,static_cast<float>(i+1)/steps}) {
+                const auto p=glm::mix(a,b,t);
+                vertices.push_back({{p.x,terrain_.heightAt(p.x,p.y)+.3F,p.y},{0,1,0},color});
+            }
+    };
+    for (const auto& slot:slots) {
+        const glm::vec2 center{slot.position.x,slot.position.z};
+        const auto color=!slot.valid ? glm::vec3{1,.25F,.15F} : slot.adjusted ? glm::vec3{1,.75F,.2F} : glm::vec3{.2F,1,.85F};
+        const float radius=std::max(.8F,slot.radius);
+        for (int i=0;i<16;++i) {
+            const float a=i*glm::two_pi<float>()/16,b=(i+1)*glm::two_pi<float>()/16;
+            line(center+glm::vec2{std::cos(a),std::sin(a)}*radius,center+glm::vec2{std::cos(b),std::sin(b)}*radius,color);
+        }
+        const float angle=glm::radians(slot.facingDegrees);
+        const glm::vec2 forward{std::sin(angle),std::cos(angle)},right{forward.y,-forward.x};
+        const auto tip=center+forward*(radius+2.F);
+        line(center,tip,color);
+        line(tip,tip-forward+right*.7F,color); line(tip,tip-forward-right*.7F,color);
+    }
+    shaders_.use(powerOverlayProgram_);
+    const auto matrix=camera.viewProjection();
+    glUniformMatrix4fv(shaders_.uniform(powerOverlayProgram_,"viewProjection"),1,GL_FALSE,glm::value_ptr(matrix));
+    glUniform1i(shaders_.uniform(powerOverlayProgram_,"clipPlacementDisk"),0);
+    glUniform1f(shaders_.uniform(powerOverlayProgram_,"overlayAlpha"),1);
+    glBindVertexArray(hudVao_); glBindBuffer(GL_ARRAY_BUFFER,hudVbo_);
+    glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(vertices.size()*sizeof(TerrainVertex)),vertices.data(),GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0); glEnableVertexAttribArray(2);
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(TerrainVertex),reinterpret_cast<void*>(offsetof(TerrainVertex,position)));
+    glVertexAttribPointer(2,3,GL_FLOAT,GL_FALSE,sizeof(TerrainVertex),reinterpret_cast<void*>(offsetof(TerrainVertex,color)));
+    glDepthMask(GL_FALSE); glLineWidth(2);
+    glDrawArrays(GL_LINES,0,static_cast<GLsizei>(vertices.size()));
+    glLineWidth(1); glDepthMask(GL_TRUE); glDisableVertexAttribArray(2); glBindVertexArray(0);
+}
+
 void Renderer::drawPowerRanges(const World& world, const CameraView& camera, PlayerId owner) const {
     renderGraph_.enter(RenderPassKind::overlay);
     constexpr int segments = 96;
@@ -2518,9 +2565,10 @@ void Renderer::drawPowerPlacementConnection(const CameraView& camera,
 
 void Renderer::drawPowerCables(const World& world,
                                const CameraView& camera,
-                               const Player* player) const {
-    // Actual world geometry: terrain and models occlude the cable naturally. Diagnostic
-    // flow lines remain a separate overlay. Never reveal an enemy's hidden network.
+                               const Player* player,
+                               bool powerOverlayVisible) const {
+    // The overlay recolors this same world geometry; depth/occlusion remain unchanged.
+    // Never reveal an enemy's hidden network.
     if (!player)
         return;
     std::vector<TerrainVertex> vertices;
@@ -2549,8 +2597,17 @@ void Renderer::drawPowerCables(const World& world,
                 !visibleSphere(camera.viewProjection(), (start + end) * 0.5F, distance * 0.5F + 2))
                 continue;
             const bool planned = !isOperational(source) || !isOperational(*target);
-            const glm::vec3 color =
+            glm::vec3 color =
                 planned ? glm::vec3{0.22F, 0.48F, 0.53F} : glm::vec3{0.19F, 0.17F, 0.12F};
+            if (powerOverlayVisible && !planned) {
+                const bool connected = source.power.enabled && target->power.enabled &&
+                                       source.power.gridId != 0 && source.power.gridId == target->power.gridId;
+                const bool underpowered = source.power.state == PowerOperationalState::underpowered ||
+                                          target->power.state == PowerOperationalState::underpowered;
+                color = !connected ? glm::vec3{0.95F, 0.28F, 0.18F}
+                        : underpowered ? glm::vec3{0.96F, 0.62F, 0.12F}
+                                       : glm::vec3{0.18F, 0.90F, 0.32F};
+            }
             const auto point = [&](float t) {
                 auto position = glm::mix(start, end, t);
                 position.y -= std::min(distance * 0.05F, 1.2F) * 4 * t * (1 - t);
@@ -2613,12 +2670,10 @@ void Renderer::drawPowerCables(const World& world,
     glBindVertexArray(0);
 }
 
-void Renderer::drawPowerConnections(const World& world,
-                                    const CameraView& camera,
-                                    PlayerId owner,
-                                    bool diagnostics) const {
+void Renderer::drawPowerPriorityMarkers(const World& world,
+                                        const CameraView& camera,
+                                        PlayerId owner) const {
     renderGraph_.enter(RenderPassKind::overlay);
-    std::vector<glm::vec2> powered, flowing, underpowered, failed;
     std::vector<glm::vec2> highNodes, mediumNodes, lowNodes;
     const auto screen = [this, &camera](const Entity& entity) -> std::optional<glm::vec2> {
         const float ground = terrain_.entityBaseHeight(
@@ -2633,101 +2688,30 @@ void Renderer::drawPowerConnections(const World& world,
         return glm::vec2{(ndc.x + 1.0F) * 0.5F * viewportWidth_,
                          (1.0F - ndc.y) * 0.5F * viewportHeight_};
     };
-    for (const Entity& source : world.entities()) {
-        if (source.authority.owner != owner || !source.power)
+    for (const Entity& entity : world.entities()) {
+        if (entity.authority.owner != owner || !entity.power)
             continue;
-        const auto start = screen(source);
-        if (!start)
+        const auto center = screen(entity);
+        if (!center)
             continue;
-        for (EntityId targetId : source.power.connections) {
-            if (targetId <= source.id)
-                continue;
-            const Entity* target = world.findEntity(targetId);
-            if (!target || !target->power || target->authority.owner != owner)
-                continue;
-            const auto end = screen(*target);
-            if (!end)
-                continue;
-            glm::vec2 clippedStart = *start, clippedEnd = *end;
-            if (!clipScreenLine(clippedStart,
-                                clippedEnd,
-                                static_cast<float>(viewportWidth_),
-                                static_cast<float>(viewportHeight_)))
-                continue;
-            std::vector<glm::vec2>* vertices = &failed;
-            const auto receivedFrom = [](const Entity& receiver, EntityId sender) {
-                float amount = 0.0F;
-                for (const auto& [id, flow] : receiver.transient.powerIncomingLastTick)
-                    if (id == sender)
-                        amount += flow;
-                return amount;
-            };
-            const float netForward =
-                receivedFrom(*target, source.id) - receivedFrom(source, target->id);
-            const bool connected = source.power.enabled && target->power.enabled &&
-                                   source.power.gridId != 0 &&
-                                   source.power.gridId == target->power.gridId;
-            if (connected) {
-                if (diagnostics && std::abs(netForward) > 0.000001F)
-                    vertices = &flowing;
-                else
-                    vertices = source.power.state == PowerOperationalState::underpowered ||
-                                       target->power.state == PowerOperationalState::underpowered
-                                   ? &underpowered
-                                   : &powered;
-            }
-            appendHudLine(
-                *vertices, clippedStart, clippedEnd, 3.0F, viewportWidth_, viewportHeight_);
-            if (diagnostics && vertices == &flowing) {
-                glm::vec2 from = netForward > 0.0F ? clippedStart : clippedEnd;
-                glm::vec2 to = netForward > 0.0F ? clippedEnd : clippedStart;
-                if (glm::length(to - from) < 0.001F)
-                    continue;
-                const glm::vec2 direction = glm::normalize(to - from);
-                const glm::vec2 perpendicular{-direction.y, direction.x};
-                const glm::vec2 tip = from + (to - from) * 0.68F;
-                appendHudLine(flowing,
-                              tip,
-                              tip - direction * 10.0F + perpendicular * 6.0F,
-                              2.5F,
-                              viewportWidth_,
-                              viewportHeight_);
-                appendHudLine(flowing,
-                              tip,
-                              tip - direction * 10.0F - perpendicular * 6.0F,
-                              2.5F,
-                              viewportWidth_,
-                              viewportHeight_);
-            }
-        }
+        std::vector<glm::vec2>* marker =
+            entity.transient.powerBranchPriority == PowerPriority::high  ? &highNodes
+            : entity.transient.powerBranchPriority == PowerPriority::low ? &lowNodes
+                                                                         : &mediumNodes;
+        appendHudLine(*marker,
+                      *center + glm::vec2{-7.0F, 0.0F},
+                      *center + glm::vec2{7.0F, 0.0F},
+                      3.0F,
+                      viewportWidth_,
+                      viewportHeight_);
+        appendHudLine(*marker,
+                      *center + glm::vec2{0.0F, -7.0F},
+                      *center + glm::vec2{0.0F, 7.0F},
+                      3.0F,
+                      viewportWidth_,
+                      viewportHeight_);
     }
-    if (diagnostics) {
-        for (const Entity& entity : world.entities()) {
-            if (entity.authority.owner != owner || !entity.power)
-                continue;
-            const auto center = screen(entity);
-            if (!center)
-                continue;
-            std::vector<glm::vec2>* marker =
-                entity.transient.powerBranchPriority == PowerPriority::high  ? &highNodes
-                : entity.transient.powerBranchPriority == PowerPriority::low ? &lowNodes
-                                                                             : &mediumNodes;
-            appendHudLine(*marker,
-                          *center + glm::vec2{-7.0F, 0.0F},
-                          *center + glm::vec2{7.0F, 0.0F},
-                          3.0F,
-                          viewportWidth_,
-                          viewportHeight_);
-            appendHudLine(*marker,
-                          *center + glm::vec2{0.0F, -7.0F},
-                          *center + glm::vec2{0.0F, 7.0F},
-                          3.0F,
-                          viewportWidth_,
-                          viewportHeight_);
-        }
-    }
-    if (powered.empty() && flowing.empty() && underpowered.empty() && failed.empty() &&
-        highNodes.empty() && mediumNodes.empty() && lowNodes.empty())
+    if (highNodes.empty() && mediumNodes.empty() && lowNodes.empty())
         return;
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -2746,10 +2730,6 @@ void Renderer::drawPowerConnections(const World& world,
                      GL_DYNAMIC_DRAW);
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
     };
-    draw(powered, {0.18F, 0.90F, 0.32F});
-    draw(flowing, {0.20F, 0.82F, 1.0F});
-    draw(underpowered, {0.96F, 0.62F, 0.12F});
-    draw(failed, {0.95F, 0.28F, 0.18F});
     draw(highNodes, {1.0F, 0.25F, 0.78F});
     draw(mediumNodes, {0.92F, 0.92F, 0.25F});
     draw(lowNodes, {0.62F, 0.62F, 0.68F});
@@ -3550,92 +3530,112 @@ std::vector<EntityId> Renderer::unitsInScreenRectangle(const glm::vec2& start,
     return result;
 }
 
-void Renderer::drawOrderMarkers(const World& world,
-                                EntityId selected,
-                                const std::vector<EntityId>& selection,
-                                const CameraView& camera,
-                                PlayerId owner) const {
+void Renderer::drawOrderMarkers(const std::vector<OrderMarker>& markers, const CameraView& camera) const {
+    if (markers.empty()) return;
     renderGraph_.enter(RenderPassKind::overlay);
-    std::vector<glm::vec2> destinations;
-    const auto add = [&](EntityId id) {
-        const Entity* entity = world.findEntity(id);
-        if (!entity || entity->authority.owner != owner)
-            return;
-        glm::vec2 destination;
-        if (entity->production && entity->production.rallyPoint)
-            destination = *entity->production.rallyPoint;
-        else if (entity->unitControl && entity->unitControl.hasStrategicDestination)
-            destination = {entity->unitControl.strategicDestination.x,
-                           entity->unitControl.strategicDestination.z};
-        else
-            return;
-        for (const glm::vec2& existing : destinations)
-            if (glm::dot(existing - destination, existing - destination) < 0.25F)
-                return;
-        destinations.push_back(destination);
+    RenderPass pass(RenderPassKind::overlay);
+    std::vector<TerrainVertex> lines;
+    std::vector<TextDraw> labels;
+    const auto project = [&](glm::vec2 p) -> std::optional<glm::vec2> {
+        const auto clip = camera.viewProjection() * glm::vec4{p.x,terrain_.heightAt(p.x,p.y)+.3F,p.y,1};
+        if (clip.w <= .001F) return std::nullopt;
+        return glm::vec2{(clip.x/clip.w+1)*.5F*viewportWidth_,(1-clip.y/clip.w)*.5F*viewportHeight_};
     };
-    if (selection.empty())
-        add(selected);
-    else
-        for (EntityId id : selection)
-            add(id);
-    if (destinations.empty())
-        return;
-    std::vector<glm::vec2> poles, flags;
-    const auto screen = [this](glm::vec4 clip) {
-        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
-        return glm::vec2{(ndc.x + 1.0F) * 0.5F * viewportWidth_,
-                         (1.0F - ndc.y) * 0.5F * viewportHeight_};
+    const auto line = [&](glm::vec2 a, glm::vec2 b, glm::vec3 color) {
+        for (const auto p : {a,b})
+            lines.push_back({{p.x/viewportWidth_*2-1,1-p.y/viewportHeight_*2,0},{0,1,0},color});
     };
-    const auto ndc = [this](glm::vec2 pixel) {
-        return glm::vec2{pixel.x / static_cast<float>(viewportWidth_) * 2.0F - 1.0F,
-                         1.0F - pixel.y / static_cast<float>(viewportHeight_) * 2.0F};
-    };
-    for (const glm::vec2& destination : destinations) {
-        const float ground = terrain_.heightAt(destination.x, destination.y);
-        const glm::vec4 clip =
-            camera.viewProjection() * glm::vec4{destination.x, ground + 0.15F, destination.y, 1.0F};
-        if (clip.w <= 0.0F)
-            continue;
-        const glm::vec2 base = screen(clip);
-        if (base.x < 0 || base.x > viewportWidth_ || base.y < 0 || base.y > viewportHeight_)
-            continue;
-        appendHudRectangle(poles,
-                           base.x - 1.5F,
-                           base.y - 30.0F,
-                           base.x + 1.5F,
-                           base.y + 2.0F,
-                           viewportWidth_,
-                           viewportHeight_);
-        flags.insert(flags.end(),
-                     {ndc({base.x + 1.5F, base.y - 30.0F}),
-                      ndc({base.x + 20.0F, base.y - 24.0F}),
-                      ndc({base.x + 1.5F, base.y - 18.0F})});
+    // Coalesce common group destinations and queue labels without merging order types.
+    std::set<std::tuple<int,int,int,unsigned,int>> drawn;
+    std::set<std::tuple<int,int,int,int,int>> routes;
+    for (const auto& marker : markers) {
+        const glm::vec3 baseColor = marker.kind == OrderMarkerKind::attack ? glm::vec3{1,.25F,.2F}
+            : marker.kind == OrderMarkerKind::attackMove ? glm::vec3{1,.6F,.12F}
+            : marker.kind == OrderMarkerKind::rally ? glm::vec3{1,.85F,.15F}
+            : glm::vec3{.15F,1,.9F};
+        const auto color = baseColor * (marker.queueIndex ? .7F : 1.F);
+        if (marker.from && routes.emplace(static_cast<int>(marker.kind),
+            static_cast<int>(marker.from->x*2),static_cast<int>(marker.from->y*2),
+            static_cast<int>(marker.position.x*2),static_cast<int>(marker.position.y*2)).second) {
+            const float distance = glm::length(marker.position-*marker.from);
+            const int steps = std::clamp(static_cast<int>(std::ceil(distance/1.5F)),1,64);
+            for (int i=0;i<steps;i+=2) {
+                const auto a=project(glm::mix(*marker.from,marker.position,static_cast<float>(i)/steps));
+                const auto b=project(glm::mix(*marker.from,marker.position,static_cast<float>(i+1)/steps));
+                if (a && b) line(*a,*b,color*.7F);
+            }
+        }
+        const auto screen = project(marker.position);
+        if (!screen || screen->x < -24 || screen->x > viewportWidth_+24 || screen->y < -24 || screen->y > viewportHeight_+24) continue;
+        if (!drawn.emplace(static_cast<int>(marker.kind),static_cast<int>(screen->x/4),
+                           static_cast<int>(screen->y/4),marker.queueIndex,
+                           marker.facing ? static_cast<int>(*marker.facing) : 1000).second) continue;
+        auto p=*screen;
+        float r=marker.queueIndex ? 7.F : 9.F;
+        if (marker.facing && !marker.queueIndex)
+            if (auto edge=project(marker.position+glm::vec2{marker.radius,0}))
+                r=std::clamp(glm::length(*edge-p),7.F,18.F);
+        if (marker.queueIndex && marker.from && glm::length(marker.position-*marker.from)<.5F) {
+            p+=glm::vec2{r+18.F,-18.F};
+            line(*screen,p,color*.6F);
+        }
+        if (marker.kind == OrderMarkerKind::rally) {
+            line(p,p+glm::vec2{0,-28},color);
+            line(p+glm::vec2{0,-28},p+glm::vec2{17,-23},color);
+            line(p+glm::vec2{17,-23},p+glm::vec2{0,-18},color);
+        } else if (marker.kind == OrderMarkerKind::attack) {
+            for (const auto sign : {glm::vec2{-1,-1},glm::vec2{-1,1},glm::vec2{1,-1},glm::vec2{1,1}}) {
+                const auto corner=p+sign*r;
+                line(corner,corner-glm::vec2{sign.x*5,0},color);
+                line(corner,corner-glm::vec2{0,sign.y*5},color);
+            }
+        } else if (marker.kind == OrderMarkerKind::attackMove) {
+            line(p+glm::vec2{-r,0},p+glm::vec2{0,-r},color);
+            line(p+glm::vec2{0,-r},p+glm::vec2{r,0},color);
+            line(p+glm::vec2{-r,r*.65F},p+glm::vec2{0,-r*.35F},color);
+            line(p+glm::vec2{0,-r*.35F},p+glm::vec2{r,r*.65F},color);
+        } else if (marker.kind == OrderMarkerKind::hold) {
+            line(p+glm::vec2{-r,-r},p+glm::vec2{r,-r},color);
+            line(p+glm::vec2{-r,-r},p+glm::vec2{-r,r*.3F},color);
+            line(p+glm::vec2{r,-r},p+glm::vec2{r,r*.3F},color);
+            line(p+glm::vec2{-r,r*.3F},p+glm::vec2{0,r},color);
+            line(p+glm::vec2{0,r},p+glm::vec2{r,r*.3F},color);
+            for (float x : {-.3F,.3F}) line(p+glm::vec2{x*r,-r*.55F},p+glm::vec2{x*r,r*.2F},color);
+        } else {
+            for (int i=0;i<20;++i) {
+                const float a=i*glm::two_pi<float>()/20,b=(i+1)*glm::two_pi<float>()/20;
+                line(p+glm::vec2{std::cos(a),std::sin(a)}*r,p+glm::vec2{std::cos(b),std::sin(b)}*r,color);
+            }
+        }
+        if (marker.facing) {
+            const float angle=glm::radians(*marker.facing);
+            if (const auto toward=project(marker.position+glm::vec2{std::sin(angle),std::cos(angle)}*4.F)) {
+                const auto d=*toward-p;
+                if (glm::length(d)>.001F) {
+                    const auto f=glm::normalize(d),side=glm::vec2{f.y,-f.x},tip=p+f*(r+12);
+                    line(p,tip,color); line(tip,tip-f*6.F+side*4.F,color); line(tip,tip-f*6.F-side*4.F,color);
+                }
+            }
+        }
+        if (marker.queueIndex) labels.push_back({std::to_string(marker.queueIndex),p.x+r+3,p.y-r-4,13,color});
     }
-    if (poles.empty())
-        return;
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);
-    shaders_.use(hudProgram_);
-    glBindVertexArray(hudVao_);
-    glBindBuffer(GL_ARRAY_BUFFER, hudVbo_);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(glm::vec2), nullptr);
-    const auto draw = [this](const std::vector<glm::vec2>& vertices, const glm::vec3& color) {
-        glUniform3fv(shaders_.uniform(hudProgram_, "hudColor"), 1, glm::value_ptr(color));
-        glBufferData(GL_ARRAY_BUFFER,
-                     static_cast<GLsizeiptr>(vertices.size() * sizeof(glm::vec2)),
-                     vertices.data(),
-                     GL_DYNAMIC_DRAW);
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
-    };
-    draw(poles, {0.92F, 0.92F, 0.82F});
-    draw(flags, {1.0F, 0.72F, 0.05F});
-    glBindVertexArray(0);
-    glEnable(GL_CULL_FACE);
-    glEnable(GL_DEPTH_TEST);
+    if (lines.empty()) return;
+    shaders_.use(powerOverlayProgram_);
+    const glm::mat4 identity{1};
+    glUniformMatrix4fv(shaders_.uniform(powerOverlayProgram_,"viewProjection"),1,GL_FALSE,glm::value_ptr(identity));
+    glUniform1i(shaders_.uniform(powerOverlayProgram_,"clipPlacementDisk"),0);
+    glUniform1f(shaders_.uniform(powerOverlayProgram_,"overlayAlpha"),1);
+    glBindVertexArray(hudVao_); glBindBuffer(GL_ARRAY_BUFFER,hudVbo_);
+    glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(lines.size()*sizeof(TerrainVertex)),lines.data(),GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0); glEnableVertexAttribArray(2);
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(TerrainVertex),reinterpret_cast<void*>(offsetof(TerrainVertex,position)));
+    glVertexAttribPointer(2,3,GL_FLOAT,GL_FALSE,sizeof(TerrainVertex),reinterpret_cast<void*>(offsetof(TerrainVertex,color)));
+    glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glLineWidth(2);
+    glDrawArrays(GL_LINES,0,static_cast<GLsizei>(lines.size()));
+    glLineWidth(1); glDepthMask(GL_TRUE); glDisableVertexAttribArray(2); glBindVertexArray(0);
+    // Draw labels now, before opaque HUD panels, instead of queuing them above the UI.
+    font_.drawBatch(labels,viewportWidth_,viewportHeight_);
 }
-
 glm::vec3 Renderer::screenToTerrain(float pixelX,
                                     float pixelY,
                                     const CameraView& camera,

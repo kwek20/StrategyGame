@@ -10,6 +10,7 @@ class Terrain;
 struct WeaponDefinition;
 
 [[nodiscard]] const WeaponDefinition* primaryWeapon(const DefinitionRegistry&, const Entity&);
+[[nodiscard]] bool canReceiveTacticalOrder(const DefinitionRegistry&, const Entity&, PlayerId, TacticalOrderKind);
 [[nodiscard]] bool validCombatTarget(const DefinitionRegistry&,
                                      const PlayerRegistry&,
                                      const Entity& actor,

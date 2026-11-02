@@ -68,6 +68,25 @@ class PlayState final : public GameState {
     mutable std::optional<glm::vec2> pendingMoveScreen_;
     mutable std::optional<glm::vec3> pendingMoveDestination_;
     mutable EntityId pendingOrderTarget_{0};
+    std::optional<TacticalOrderKind> targetingOrder_;
+    std::optional<TacticalOrderKind> pendingTacticalOrder_;
+    bool pendingOrderQueued_{};
+    FormationStyle formationStyle_{FormationStyle::loose};
+    struct FormationDrag {
+        glm::vec2 start{}, end{};
+        std::vector<EntityId> units;
+        FormationStyle style{FormationStyle::loose};
+        bool queued{}, attackMove{};
+        std::optional<glm::vec2> worldStart;
+        std::optional<glm::vec2> plannedEnd;
+        std::uint64_t plannedTick{};
+        std::uint64_t terrainRevision{};
+    };
+    bool orderPointerDown_{};
+    mutable std::optional<FormationDrag> formationDrag_;
+    mutable std::optional<FormationDrag> pendingFormationDrag_;
+    mutable std::optional<FormationMoveCommand> pendingFormation_;
+    mutable std::vector<FormationSlot> formationPreview_;
     bool paused_{false};
     float entryFadeRemaining_{0.35F};
     float pauseTransition_{-1.0F};
@@ -157,6 +176,8 @@ class PlayState final : public GameState {
                                                            const Player* player) const;
     [[nodiscard]] EntityHudModel buildEntityActionHudModel(const Entity& selected,
                                                            const Player* player) const;
+    void appendCombatStanceActions(EntityHudModel& hud, const std::vector<EntityId>& targets) const;
+    void appendUnitCommandActions(EntityHudModel& hud, const std::vector<EntityId>& targets) const;
 };
 
 } // namespace strategy

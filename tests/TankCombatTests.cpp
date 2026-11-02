@@ -12,6 +12,8 @@
 #include "world/World.hpp"
 
 #include <algorithm>
+#include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
 #include <cmath>
 #include <filesystem>
 #include <stdexcept>
@@ -66,13 +68,29 @@ int strategyTestMain() {
     actor->unitControl.directInput = {1, 1};
     const auto stopping = driveVehicle(*actor, driveTuning, 4, 1.F / 30);
     require(actor->unitControl.driveSpeed < 0 && stopping.y < 0 &&
-                actor->transform.rotationDegrees.y > 0,
+                actor->transform.rotationDegrees.y < 0,
             "Opposite throttle brakes while steering remains independent");
     actor->unitControl.driveSpeed = 0;
     actor->transform.rotationDegrees.y = 0;
     const auto curve = driveVehicle(*actor, driveTuning, 4, 1.F / 30);
-    require(curve.x > 0 && curve.y > 0,
+    require(curve.x < 0 && curve.y > 0,
             "Driving through a turn does not wait for a five-degree heading threshold");
+    for (const float yaw : {0.F, 90.F, -135.F}) {
+        const float angle = glm::radians(yaw);
+        const glm::vec3 forward{std::sin(angle),0,std::cos(angle)};
+        const auto hullRight = glm::cross(forward,glm::vec3{0,1,0});
+        for (const float throttle : {-1.F,0.F,1.F})
+            for (const float steering : {-1.F,1.F}) {
+                actor->transform.rotationDegrees.y = yaw;
+                actor->unitControl.directInput = {steering,throttle};
+                actor->unitControl.driveSpeed = 0;
+                (void)driveVehicle(*actor,driveTuning,4,1.F/30);
+                const float turned = glm::radians(actor->transform.rotationDegrees.y);
+                const glm::vec3 nose{std::sin(turned),0,std::cos(turned)};
+                require(glm::dot(nose,hullRight)*steering>0,
+                        "Steering turns toward hull-relative left/right while forward, reversing or stationary");
+            }
+    }
     actor->unitControl.directInput = {0, 0};
     actor->unitControl.driveSpeed = 4;
     for (int i = 0; i < 15; ++i)
@@ -188,6 +206,9 @@ int strategyTestMain() {
         const auto a =
             add(session.world(), definitions, "light_tank", 1, anchor + glm::vec2{0, -9});
         const auto b = add(session.world(), definitions, "light_tank", 2, anchor + glm::vec2{0, 9});
+        // Isolate explicit/manual cannon timing from the new idle stance acquisition.
+        session.world().findEntity(a)->unitControl.combatStance = CombatStance::holdFire;
+        session.world().findEntity(b)->unitControl.combatStance = CombatStance::holdFire;
         if (coverBetween)
             add(session.world(), definitions, "tank_factory", 1, anchor);
         session.advanceTicks(); // Visibility is authoritative, not inferred from a command's target
@@ -374,8 +395,8 @@ int strategyTestMain() {
     const auto pivotPosition = session.world().findEntity(a)->transform.position;
     session.advanceTicks(10);
     require(session.world().findEntity(a)->transform.position == pivotPosition &&
-                session.world().findEntity(a)->transform.rotationDegrees.y < -29,
-            "Steering alone pivots on the spot");
+                session.world().findEntity(a)->transform.rotationDegrees.y > 29,
+            "Left steering pivots the nose left on the spot");
     session.world().destroyEntity(b);
     auto* driver = session.world().findEntity(a);
     driver->transform.position = {0, 0, -10};

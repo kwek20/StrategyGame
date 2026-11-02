@@ -39,14 +39,33 @@ bool readString(std::span<const std::byte>& input, std::string& value) {
 
 std::vector<std::byte> CommandCodec::encode(const PlayerCommand& command) {
     std::vector<std::byte> result;
-    result.push_back(std::byte{14});
+    result.push_back(std::byte{17});
     write(result, command.player);
     write(result, command.sequence);
     result.push_back(static_cast<std::byte>(command.payload.index()));
     std::visit([&](const auto& payload) {
         write(result, payload.entity);
         using T = std::decay_t<decltype(payload)>;
-        if constexpr (std::is_same_v<T, DirectVehicleInputCommand>) {
+        if constexpr (std::is_same_v<T, SetCombatStanceCommand>) {
+            result.push_back(static_cast<std::byte>(payload.stance));
+        } else if constexpr (std::is_same_v<T, FormationMoveCommand>) {
+            write(result,static_cast<std::uint32_t>(payload.units.size()));
+            for (auto id:payload.units) write(result,id);
+            write(result,payload.frontStart.x); write(result,payload.frontStart.y);
+            write(result,payload.frontEnd.x); write(result,payload.frontEnd.y);
+            result.push_back(static_cast<std::byte>(payload.style));
+            result.push_back(payload.queued ? std::byte{1} : std::byte{0});
+            result.push_back(payload.attackMove ? std::byte{1} : std::byte{0});
+        } else if constexpr (std::is_same_v<T, TacticalOrderCommand>) {
+            result.push_back(static_cast<std::byte>(payload.order.kind));
+            write(result, payload.order.destination.x);
+            write(result, payload.order.destination.y);
+            write(result, payload.order.destination.z);
+            write(result, payload.order.target);
+            result.push_back(payload.order.facingDegrees ? std::byte{1} : std::byte{0});
+            if (payload.order.facingDegrees) write(result,*payload.order.facingDegrees);
+            result.push_back(payload.queued ? std::byte{1} : std::byte{0});
+        } else if constexpr (std::is_same_v<T, DirectVehicleInputCommand>) {
             write(result, payload.throttle);
             write(result, payload.steering);
             result.push_back(payload.brake ? std::byte{1} : std::byte{0});
@@ -103,7 +122,7 @@ std::vector<std::byte> CommandCodec::encode(const PlayerCommand& command) {
 }
 
 std::optional<PlayerCommand> CommandCodec::decode(std::span<const std::byte> input) {
-    if (input.empty() || input.front() != std::byte{14})
+    if (input.empty() || input.front() != std::byte{17})
         return std::nullopt;
     input = input.subspan(1);
     PlayerCommand result;
@@ -226,6 +245,47 @@ std::optional<PlayerCommand> CommandCodec::decode(std::span<const std::byte> inp
         value.firing=input.front()==std::byte{1}; input=input.subspan(1);
         if (input.empty() || std::to_integer<unsigned>(input.front())>1) return std::nullopt;
         value.pressed=input.front()==std::byte{1}; input=input.subspan(1); result.payload=value; break;
+    }
+    case 31: {
+        TacticalOrderCommand value{entity};
+        if (input.empty() || std::to_integer<unsigned>(input.front()) > static_cast<unsigned>(TacticalOrderKind::hold)) return std::nullopt;
+        value.order.kind = static_cast<TacticalOrderKind>(input.front()); input = input.subspan(1);
+        if (!read(input,value.order.destination.x) || !read(input,value.order.destination.y) ||
+            !read(input,value.order.destination.z) || !read(input,value.order.target) ||
+            !std::isfinite(value.order.destination.x) || !std::isfinite(value.order.destination.y) ||
+            !std::isfinite(value.order.destination.z) || input.empty() || std::to_integer<unsigned>(input.front()) > 1) return std::nullopt;
+        const bool hasFacing=input.front()==std::byte{1}; input=input.subspan(1);
+        if (hasFacing) {
+            float facing{};
+            if (!read(input,facing) || !std::isfinite(facing) || std::abs(facing)>360) return std::nullopt;
+            value.order.facingDegrees=facing;
+        }
+        if (input.empty() || std::to_integer<unsigned>(input.front())>1) return std::nullopt;
+        value.queued = input.front() == std::byte{1}; input = input.subspan(1);
+        result.payload = value; break;
+    }
+    case 32: {
+        FormationMoveCommand value{entity};
+        std::uint32_t count{};
+        if (!read(input,count) || count==0 || count>maximumFormationUnits) return std::nullopt;
+        value.units.resize(count);
+        for (auto& id:value.units) if (!read(input,id) || id==0) return std::nullopt;
+        if (!read(input,value.frontStart.x) || !read(input,value.frontStart.y) ||
+            !read(input,value.frontEnd.x) || !read(input,value.frontEnd.y) ||
+            !std::isfinite(value.frontStart.x) || !std::isfinite(value.frontStart.y) ||
+            !std::isfinite(value.frontEnd.x) || !std::isfinite(value.frontEnd.y) || input.size()!=3 ||
+            std::to_integer<unsigned>(input[0])>static_cast<unsigned>(FormationStyle::spread) ||
+            std::to_integer<unsigned>(input[1])>1 || std::to_integer<unsigned>(input[2])>1) return std::nullopt;
+        value.style=static_cast<FormationStyle>(input[0]);
+        value.queued=input[1]==std::byte{1}; value.attackMove=input[2]==std::byte{1};
+        input=input.subspan(3); result.payload=std::move(value); break;
+    }
+    case 33: {
+        if (input.size() != 1 || std::to_integer<unsigned>(input.front()) >
+            static_cast<unsigned>(CombatStance::holdFire)) return std::nullopt;
+        result.payload = SetCombatStanceCommand{entity, static_cast<CombatStance>(input.front())};
+        input = input.subspan(1);
+        break;
     }
     default: return std::nullopt;
     }

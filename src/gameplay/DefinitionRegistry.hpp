@@ -268,6 +268,8 @@ struct MatchRulesDefinition {
     float terrainEdgeMargin{0.0F}, minimumResourceHeight{0.0F}, maximumResourceHeight{1.0F};
     float maximumResourceSlope{0.0F}, baseExclusionRadius{0.0F};
     float foliageDensityMultiplier{1.0F};
+    float aggressivePursuitRangeMultiplier{2.0F};
+    std::uint32_t combatAcquisitionIntervalTicks{6};
     std::vector<VegetationGenerationDefinition> vegetation;
 };
 

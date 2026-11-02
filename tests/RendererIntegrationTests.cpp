@@ -753,10 +753,10 @@ bool checkPowerBuildingVisuals(strategy::Renderer& renderer, bool tanks = false,
     player.id = 1;
     player.visibility.revealArea(glm::vec2{-216}, glm::vec2{216}, false);
     player.visibility.revealArea(glm::vec2{-216}, glm::vec2{216}, true);
-    const auto frame = [&](const World& world) {
+    const auto frame = [&](const World& world, bool overlay = false) {
         renderer.beginFrame(1280, 720);
         renderer.drawTerrain(camera, &player);
-        renderer.drawWorld(world, camera, &player);
+        renderer.drawWorld(world, camera, &player, overlay);
         renderer.drawParticles(camera);
         renderer.endFrame();
         std::vector<unsigned char> pixels(1280 * 720 * 4);
@@ -857,6 +857,32 @@ bool checkPowerBuildingVisuals(strategy::Renderer& renderer, bool tanks = false,
     const auto connected = frame(world);
     valid &= difference(disconnected, connected) > 150;
     valid &= captureTerrain("power-cords-empty-mine.bmp");
+    // Overlay changes color on the existing geometry, without adding line primitives.
+    const auto primitiveCount = [&](bool overlay) {
+        GLuint query{}; glGenQueries(1,&query);
+        glBeginQuery(GL_PRIMITIVES_GENERATED,query);
+        frame(world,overlay);
+        glEndQuery(GL_PRIMITIVES_GENERATED);
+        GLuint count{}; glGetQueryObjectuiv(query,GL_QUERY_RESULT,&count);
+        glDeleteQueries(1,&query);
+        return count;
+    };
+    const auto normalPrimitives = primitiveCount(false);
+    const auto overlayPrimitives = primitiveCount(true);
+    valid &= normalPrimitives == overlayPrimitives;
+    world.findEntity(a)->power.gridId = world.findEntity(b)->power.gridId = 1;
+    world.findEntity(a)->power.state = world.findEntity(b)->power.state = PowerOperationalState::powered;
+    const auto poweredCable = frame(world,true);
+    valid &= difference(connected,poweredCable)>150;
+    valid &= captureTerrain("power-cords-overlay-powered.bmp");
+    world.findEntity(b)->power.state = PowerOperationalState::underpowered;
+    const auto underpoweredCable = frame(world,true);
+    valid &= difference(poweredCable,underpoweredCable)>150;
+    valid &= captureTerrain("power-cords-overlay-underpowered.bmp");
+    world.findEntity(b)->power.enabled = false;
+    const auto offlineCable = frame(world,true);
+    valid &= difference(underpoweredCable,offlineCable)>150;
+    valid &= captureTerrain("power-cords-overlay-offline.bmp");
     world.findEntity(b)->construction.emplace();
     world.findEntity(b)->construction.state = BuildingLifecycleState::planned;
     frame(world);
@@ -865,9 +891,11 @@ bool checkPowerBuildingVisuals(strategy::Renderer& renderer, bool tanks = false,
     world.findEntity(a)->authority.owner = 2;
     world.findEntity(b)->authority.owner = 2;
     const auto enemyLinked = frame(world);
+    const auto enemyLinkedOverlay = frame(world,true);
     world.findEntity(a)->power.connections.clear();
     world.findEntity(b)->power.connections.clear();
     valid &= difference(enemyLinked, frame(world)) == 0;
+    valid &= difference(enemyLinkedOverlay, frame(world,true)) == 0;
     if (!valid)
         std::cerr << "Power cord rendering or empty mine presentation failed\n";
     return valid && noGlErrors("power building visuals");
@@ -1357,7 +1385,7 @@ bool checkKeybindSettings(strategy::Renderer& renderer, strategy::Logger& logger
     click("settings.preset.grid");
     click("settings.apply");
     valid &= GameConfig::load(configPath).keybinds.values.at("forward")[0].code ==
-             static_cast<int>(SDLK_UP);
+             static_cast<int>(SDLK_KP_8);
     for (float scale : {.75F, 1.5F}) {
         renderer.setUiScale(scale);
         frame();
@@ -1381,7 +1409,7 @@ bool checkPlacementControls(strategy::Renderer& renderer,
                             bool powerAssist = false,
                             bool repeatBuild = false,
                             bool navigation = false,
-                            bool rally = false,bool tankControls=false) {
+                            bool rally = false,bool tankControls=false,bool formations=false) {
     using namespace strategy;
     DefinitionRegistry definitions;
     GameSession session{definitions,
@@ -1397,6 +1425,10 @@ bool checkPlacementControls(strategy::Renderer& renderer,
                         nullptr,
                         TerrainMode::v2};
     session.players().find(1)->resources["alloy"] = 10000;
+    if (repeatBuild) {
+        // This fixture tests FIFO repeat construction, not a snap across a fog-cell edge.
+        session.players().find(1)->visibility.revealArea(glm::vec2{-240},glm::vec2{240},false);
+    }
     Entity* blocker = nullptr;
     Entity* drone = nullptr;
     glm::vec3 hub{};
@@ -1473,7 +1505,9 @@ bool checkPlacementControls(strategy::Renderer& renderer,
     auto testConfig = GameConfig::load("gamedata/config.json");
     testConfig.saveDirectory = testDirectory;
     testConfig.saveFile = "quickload.json";
+    if (formations) testConfig.keybinds.reset("camera");
     if (tankControls) {
+        testConfig.keybinds.reset("vehicle"); // Tests must not inherit the player's steering remaps.
         testConfig.keybinds.values["vehicle_backward"][0] = {BindingDevice::key, static_cast<int>(SDLK_K)};
         testConfig.keybinds.values["vehicle_brake"][0] = {BindingDevice::key, static_cast<int>(SDLK_B)};
     }
@@ -1528,6 +1562,110 @@ bool checkPlacementControls(strategy::Renderer& renderer,
         frame();
         return panel() && panel()->IsVisible();
     };
+    if (formations) {
+        auto& active=const_cast<GameSession&>(state.session());
+        auto& world=active.world();
+        world.replaceEntities({});
+        const_cast<Terrain&>(active.terrain())=test::levelingFixture(0);
+        renderer.stageGeneratedTerrain(active.terrain(),7,10);
+        std::vector<EntityId> units;
+        for(int i=0;i<3;++i) {
+            auto& unit=world.createEntity("light_tank","light_tank",1);
+            definitions.initializeEntity(unit);
+            unit.transform.position={hub.x-9+i*9,0,hub.z-12}; units.push_back(unit.id);
+        }
+        for(int i=0;i<200 && !renderer.terrainUploadFinished();++i) frame();
+        state.update(1.F/30); frame();
+        const auto view=projectionCamera.view(1280.F/720,active.terrain().heightAt(hub.x,hub.z));
+        const auto project=[&](glm::vec2 point) {
+            const auto c=view.viewProjection()*glm::vec4{point.x,active.terrain().heightAt(point.x,point.y)+1.5F,point.y,1};
+            return glm::vec2{(c.x/c.w+1)*640,(1-c.y/c.w)*360};
+        };
+        const auto key=[&](SDL_EventType type,SDL_Keycode code) {
+            SDL_Event event{};event.type=type;event.key.key=code;state.handleEvent(event);
+        };
+        auto lo=project({hub.x-9,hub.z-12})-glm::vec2{14},hi=project({hub.x+9,hub.z-12})+glm::vec2{14};
+        motion(lo.x,lo.y);button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,lo.x,lo.y);
+        motion(hi.x,hi.y);button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,hi.x,hi.y);
+        frame();state.update(1.F/30);frame();
+        bool valid=true;
+        const auto check=[&](bool okay,const char* stage) {if(!okay)std::cerr<<"Formation controls failed: "<<stage<<"\n";valid&=okay;};
+        for(const auto* id:{"formation.loose","formation.line","formation.spread"})
+            check(renderer.uiBounds(std::string{"action."}+id).has_value(),id);
+        const auto action=renderer.uiBounds("action.formation.line");
+        if(!action)return false;
+        const glm::vec2 actionPoint{(action->left+action->right)*.5F,(action->top+action->bottom)*.5F};
+        motion(actionPoint.x,actionPoint.y);button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,actionPoint.x,actionPoint.y);
+        button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,actionPoint.x,actionPoint.y);frame();
+        const auto drag=[&](glm::vec2 a,glm::vec2 b) {
+            motion(a.x,a.y);button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_RIGHT,a.x,a.y);
+            frame();motion(b.x,b.y);frame();
+        };
+        const auto release=[&](glm::vec2 b) {
+            button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_RIGHT,b.x,b.y);frame();state.update(1.F/30);frame();
+        };
+        const auto a=project({hub.x-12,hub.z-30}),b=project({hub.x+12,hub.z-30});
+        const auto before=active.stateChecksum();drag(a,b);
+        check(active.stateChecksum()==before,"preview does not mutate the simulation");
+        valid&=captureTerrain("formation-frontage-preview.bmp");
+        release(b);
+        for(auto id:units)check(world.findEntity(id)->unitControl.tacticalOrder &&
+            world.findEntity(id)->unitControl.tacticalOrder->facingDegrees.has_value(),"release assigns facing and destination");
+        std::vector<glm::vec3> goals;
+        for(auto id:units)goals.push_back(world.findEntity(id)->unitControl.tacticalOrder ? world.findEntity(id)->unitControl.tacticalOrder->destination : glm::vec3{0});
+        key(SDL_EVENT_KEY_DOWN,SDLK_LSHIFT);drag(b,a);release(a);key(SDL_EVENT_KEY_UP,SDLK_LSHIFT);
+        for(auto id:units)check(world.findEntity(id)->unitControl.orderQueue.size()==1 &&
+            world.findEntity(id)->unitControl.orderQueue.front().facingDegrees.has_value(),"Shift queues a facing-aware formation");
+        drag(a,b);key(SDL_EVENT_KEY_DOWN,SDLK_ESCAPE);key(SDL_EVENT_KEY_UP,SDLK_ESCAPE);release(b);
+        for(std::size_t i=0;i<units.size();++i)check(world.findEntity(units[i])->unitControl.orderQueue.size()==1 &&
+            world.findEntity(units[i])->unitControl.tacticalOrder->destination==goals[i],"Escape cancels without replacing or queuing orders");
+        key(SDL_EVENT_KEY_DOWN,SDLK_RIGHT);for(int i=0;i<8;++i)state.update(1.F/30);
+        key(SDL_EVENT_KEY_UP,SDLK_RIGHT);frame();valid&=captureTerrain("formation-camera-arrows.bmp");
+        valid&=captureTerrain("formation-command-icons.bmp");
+        Entity mixedDrone;
+        mixedDrone.id=units.front(); mixedDrone.archetype=EntityArchetypeId{"construction_drone"}; mixedDrone.authority.owner=1;
+        definitions.initializeEntity(mixedDrone);
+        mixedDrone.transform.position=world.findEntity(units.front())->transform.position;
+        *world.findEntity(units.front())=std::move(mixedDrone);
+        frame();
+        for (const auto* actionId : {"order.move_order","order.attack_order","order.hold_position","order.stop",
+                                     "formation.loose","formation.line","formation.spread"})
+            check(renderer.uiBounds(std::string{"action."}+actionId).has_value(),"mixed selection exposes common orders and formations");
+        const auto stanceButton=renderer.uiBounds("action.stance.aggressive");
+        check(stanceButton.has_value(),"mixed selection exposes combat stances");
+        if (stanceButton) {
+            const glm::vec2 p{(stanceButton->left+stanceButton->right)*.5F,(stanceButton->top+stanceButton->bottom)*.5F};
+            motion(p.x,p.y);button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,p.x,p.y);
+            button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,p.x,p.y);state.update(1.F/30);frame();
+            check(world.findEntity(units[1])->unitControl.combatStance==CombatStance::aggressive &&
+                  world.findEntity(units[2])->unitControl.combatStance==CombatStance::aggressive &&
+                  world.findEntity(units[0])->unitControl.combatStance==CombatStance::defensive,
+                  "mixed stance applies to armed units and ignores drones");
+            check(world.findEntity(units[1])->unitControl.orderQueue.size()==1,
+                  "changing stance preserves the formation queue");
+        }
+        valid&=captureTerrain("mixed-selection-stances.bmp");
+        const auto holdButton=renderer.uiBounds("action.order.hold_position");
+        if (holdButton) {
+            const glm::vec2 p{(holdButton->left+holdButton->right)*.5F,(holdButton->top+holdButton->bottom)*.5F};
+            motion(p.x,p.y);button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,p.x,p.y);
+            button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,p.x,p.y);state.update(1.F/30);frame();
+            for (auto id:units) check(world.findEntity(id)->unitControl.order==UnitOrderKind::holdPosition,
+                                     "mixed Hold button applies to tanks and unarmed drone");
+        }
+        key(SDL_EVENT_KEY_DOWN,SDLK_J);key(SDL_EVENT_KEY_UP,SDLK_J);
+        motion(950,300);button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,950,300);
+        button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,950,300);frame();state.update(1.F/30);frame();
+        check(world.findEntity(units.front())->unitControl.order==UnitOrderKind::holdPosition,
+              "mixed attack-move click leaves unarmed drone on Hold");
+        check(world.findEntity(units[1])->unitControl.tacticalOrder &&
+              world.findEntity(units[1])->unitControl.tacticalOrder->kind==TacticalOrderKind::attackMove,
+              "mixed attack-move click reaches armed tanks");
+        key(SDL_EVENT_KEY_DOWN,SDLK_LSHIFT);key(SDL_EVENT_KEY_DOWN,SDLK_K);key(SDL_EVENT_KEY_UP,SDLK_K);
+        key(SDL_EVENT_KEY_UP,SDLK_LSHIFT);state.update(1.F/30);frame();
+        valid&=captureTerrain("mixed-orders-and-queues.bmp");
+        return valid && noGlErrors("formation controls");
+    }
     if (rally) {
         auto& world = const_cast<World&>(state.session().world());
         bool allValid = true;
@@ -1663,18 +1801,41 @@ bool checkPlacementControls(strategy::Renderer& renderer,
         Entity replacement; replacement.id=tank;replacement.archetype=EntityArchetypeId{"light_tank"};replacement.authority.owner=1;
         definitions.initializeEntity(replacement);replacement.transform.position=world.findEntity(tank)->transform.position;
         *world.findEntity(tank)=std::move(replacement);
+        const auto initialPosition = world.findEntity(tank)->transform.position;
+        const auto selectedClip = camera.viewProjection()*glm::vec4{initialPosition.x,
+            state.session().terrain().heightAt(initialPosition.x,initialPosition.z)+2,initialPosition.z,1};
+        const glm::vec2 initialClick{(selectedClip.x/selectedClip.w+1)*640,(1-selectedClip.y/selectedClip.w)*360};
+        motion(initialClick.x,initialClick.y);
+        button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,initialClick.x,initialClick.y);
+        button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,initialClick.x,initialClick.y);
+        frame(); state.update(1.F/30); frame();
+        const bool selectedCapture = renderer.uiBounds("action.order.attack_order").has_value() &&
+            captureTerrain("tank-selected-before-control.bmp");
         SDL_Event key{};key.type=SDL_EVENT_KEY_DOWN;key.key.key=SDLK_P;state.handleEvent(key);
         key.type=SDL_EVENT_KEY_UP;state.handleEvent(key);state.update(1.F/30);frame();
-        bool valid=world.findEntity(tank)->authority.directController==1;
+        bool valid=selectedCapture && world.findEntity(tank)->authority.directController==1;
         const auto shotCount=[&]{return world.findEntity(tank)->combat.shotsFired;};
         const auto pixels=[&] {std::vector<unsigned char> p(1280*720*4);glReadPixels(0,0,1280,720,GL_RGBA,GL_UNSIGNED_BYTE,p.data());return p;};
         const auto normal=pixels();
+        std::size_t selectionPixels = 0;
+        for (int y=60;y<720;++y)
+            for (int x=0;x<1100;++x) {
+                if (y>=375 && x<800) continue; // Exclude the opaque HUD panels.
+                if (x>=600 && x<=680 && y>=330 && y<=400) continue; // Weapon reticle uses the same gold.
+                const auto i=static_cast<std::size_t>(y*1280+x)*4;
+                selectionPixels += normal[i]==255 && normal[i+1]>=208 && normal[i+1]<=210 &&
+                                   normal[i+2]>=12 && normal[i+2]<=14;
+            }
+        valid &= selectionPixels==0;
+        if(!valid) std::cerr << "Control stage selection: selected " << selectedCapture << " pixels " << selectionPixels << "\n";
+        valid &= captureTerrain("tank-controlled-no-selection.bmp");
         button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_RIGHT,640,360);
         for (int i=0;i<15;++i) state.update(1.F/30);
         frame();const auto zoomed=pixels();
         std::size_t changed=0;for(std::size_t i=0;i<normal.size();i+=4)
             changed+=std::abs(int(normal[i])-int(zoomed[i]))+std::abs(int(normal[i+1])-int(zoomed[i+1]))>30;
         valid &= changed>1000 && shotCount()==0;
+        if(!valid) std::cerr << "Control stage zoom: changed " << changed << " shots " << shotCount() << "\n";
         valid &= captureTerrain("tank-aim-zoom.bmp");
         button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_RIGHT,640,360);
         button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,640,360);
@@ -1692,6 +1853,7 @@ bool checkPlacementControls(strategy::Renderer& renderer,
         state.update(.001F); // Both events may arrive before the next fixed tick.
         state.update(1.F/30);
         valid &= shotCount()==3;
+        if(!valid) std::cerr << "Control stage fire: shots " << shotCount() << "\n";
         world.replaceEntities({*world.findEntity(tank)});
         auto* driven = world.findEntity(tank);
         driven->transform.rotationDegrees.y = 0;
@@ -1715,6 +1877,7 @@ bool checkPlacementControls(strategy::Renderer& renderer,
                  std::abs(driven->transform.position.x - start.x) < .001F &&
                  driven->transform.rotationDegrees.y == 0 && driven->unitControl.driveSpeed < 0;
         valid &= captureTerrain("tank-reverse-driving.bmp");
+        if(!valid) std::cerr << "Control stage reverse: yaw " << driven->transform.rotationDegrees.y << "\n";
         driveKey(SDL_EVENT_KEY_DOWN, SDLK_B);
         for (int i = 0; i < 10; ++i) state.update(1.F / 30);
         frame();
@@ -1727,8 +1890,61 @@ bool checkPlacementControls(strategy::Renderer& renderer,
         const auto pivotStart = world.findEntity(tank)->transform.position;
         for (int i = 0; i < 10; ++i) state.update(1.F / 30);
         valid &= world.findEntity(tank)->transform.position == pivotStart &&
-                 world.findEntity(tank)->transform.rotationDegrees.y > 29;
+                 world.findEntity(tank)->transform.rotationDegrees.y < -29;
         driveKey(SDL_EVENT_KEY_UP, SDLK_D);
+        if(!valid) std::cerr << "Control stage pivot: yaw " << world.findEntity(tank)->transform.rotationDegrees.y << "\n";
+        // Verify tactical buttons, target mode and queued orders through actual input events.
+        driveKey(SDL_EVENT_KEY_DOWN, SDLK_P); driveKey(SDL_EVENT_KEY_UP, SDLK_P);
+        state.update(1.F/30); frame();
+        world.findEntity(tank)->transform.position = start;
+        const auto selectClip = camera.viewProjection() * glm::vec4{start.x,
+            state.session().terrain().heightAt(start.x,start.z)+2, start.z,1};
+        const glm::vec2 selectPoint{(selectClip.x/selectClip.w+1)*640,(1-selectClip.y/selectClip.w)*360};
+        motion(selectPoint.x,selectPoint.y);
+        button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,selectPoint.x,selectPoint.y);
+        button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,selectPoint.x,selectPoint.y);
+        frame(); state.update(1.F/30); frame();
+        const auto checkTactical = [&](bool okay,const char* stage) {
+            if (!okay) std::cerr << "Tactical control failed: " << stage << "\n";
+            valid &= okay;
+        };
+        for (const auto* id : {"move_order","attack_order","hold_position","stop"})
+            checkTactical(renderer.uiBounds(std::string{"action.order."}+id).has_value(),id);
+        for (const auto* id : {"aggressive","defensive","hold_fire"}) {
+            const auto bounds=renderer.uiBounds(std::string{"action.stance."}+id);
+            checkTactical(bounds.has_value(),id);
+            if (bounds) {
+                const glm::vec2 point{(bounds->left+bounds->right)*.5F,(bounds->top+bounds->bottom)*.5F};
+                motion(point.x,point.y);
+                button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,point.x,point.y);
+                button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,point.x,point.y);
+                state.update(1.F/30); frame();
+                const auto expected=std::string_view{id}=="aggressive" ? CombatStance::aggressive :
+                                    std::string_view{id}=="defensive" ? CombatStance::defensive : CombatStance::holdFire;
+                checkTactical(world.findEntity(tank)->unitControl.combatStance==expected,"HUD changes stance");
+            }
+        }
+        valid &= captureTerrain("tank-tactical-commands.bmp");
+        driveKey(SDL_EVENT_KEY_DOWN,SDLK_J); driveKey(SDL_EVENT_KEY_UP,SDLK_J);
+        motion(targetScreen.x,targetScreen.y);
+        button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,targetScreen.x,targetScreen.y);
+        button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,targetScreen.x,targetScreen.y);
+        frame(); state.update(1.F/30); frame();
+        checkTactical(world.findEntity(tank)->unitControl.tacticalOrder &&
+            world.findEntity(tank)->unitControl.tacticalOrder->kind==TacticalOrderKind::attackMove,"attack-move target mode");
+        driveKey(SDL_EVENT_KEY_DOWN,SDLK_LSHIFT);
+        button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_RIGHT,targetScreen.x,targetScreen.y);
+        button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_RIGHT,targetScreen.x,targetScreen.y);
+        frame(); state.update(1.F/30); frame();
+        driveKey(SDL_EVENT_KEY_DOWN,SDLK_K); driveKey(SDL_EVENT_KEY_UP,SDLK_K);
+        state.update(1.F/30); frame();
+        checkTactical(world.findEntity(tank)->unitControl.orderQueue.size()==2 &&
+            world.findEntity(tank)->unitControl.orderQueue.back().kind==TacticalOrderKind::hold,"Shift queues Move then Hold");
+        driveKey(SDL_EVENT_KEY_UP,SDLK_LSHIFT);
+        driveKey(SDL_EVENT_KEY_DOWN,SDLK_X); driveKey(SDL_EVENT_KEY_UP,SDLK_X);
+        state.update(1.F/30); frame();
+        checkTactical(world.findEntity(tank)->unitControl.orderQueue.empty() &&
+            world.findEntity(tank)->unitControl.order==UnitOrderKind::idle,"Stop cancels queue");
         if (!valid) std::cerr<<"Direct tank firing, held zoom, cooldown or focus-loss input failed\n";
         return valid && noGlErrors("tank direct controls");
     }
@@ -2229,6 +2445,7 @@ int strategyTestMain() {
                      std::string_view{testCase} == "tank_factory" ||
                      std::string_view{testCase} == "tank_combat" ||
                      std::string_view{testCase} == "tank_controls" ||
+                     std::string_view{testCase} == "formation_controls" ||
                      std::string_view{testCase} == "factory_rally" ||
                      std::string_view{testCase} == "keybind_settings" ||
                      std::string_view{testCase} == "repeat_placement" ||
@@ -2248,6 +2465,8 @@ int strategyTestMain() {
                          ? checkResourceGrant(renderer, logger)
                      : std::string_view{testCase} == "remembered_culling"
                          ? checkRememberedCulling(renderer)
+                     : std::string_view{testCase} == "formation_controls"
+                         ? checkPlacementControls(renderer,logger,false,false,false,false,false,false,true)
                      : std::string_view{testCase} == "tank_controls"
                          ? checkPlacementControls(renderer,logger,false,false,false,false,false,true)
                      : std::string_view{testCase} == "edge_exploration"
@@ -2779,7 +2998,7 @@ out vec4 color;void main(){color=vec4(1);})";
         if (const auto* endpoint =
                 strategy::findPowerPlacementTarget(world, 1, placementPreview, false))
             renderer.drawPowerPlacementConnection(camera, placementPreview, *endpoint, *endpoint);
-        renderer.drawPowerConnections(world, camera, 1, true);
+        renderer.drawPowerPriorityMarkers(world, camera, 1);
         renderer.drawTerrainDebugHud({0.0F, 0.0F, 0.0F}, {});
         renderer.drawPowerDebugHud(world, 1, {0.0F, 0.0F, 0.0F});
         renderer.endFrame();

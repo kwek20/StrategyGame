@@ -113,6 +113,10 @@ void GameSession::orderConstruction(Entity& builder, Entity& building, bool queu
     }
     if (!queued)
         unit.constructionQueue.clear();
+    unit.tacticalOrder.reset();
+    unit.orderQueue.clear();
+    unit.tacticalEngaged = false;
+    unit.returningToAnchor = false;
     clearGatherLoop(builder);
     builder.transient.navigationPath.clear();
     builder.transient.navigationWaypoint = 0;
@@ -178,8 +182,14 @@ void GameSession::finishRecharge(Entity& entity) {
     }
 }
 
-void GameSession::stopUnit(Entity& entity) {
+void GameSession::stopUnit(Entity& entity, bool clearOrders) {
     if (!entity.unitControl) return;
+    if (clearOrders) {
+        entity.unitControl.tacticalOrder.reset();
+        entity.unitControl.orderQueue.clear();
+        entity.unitControl.tacticalEngaged = false;
+        entity.unitControl.returningToAnchor = false;
+    }
     entity.unitControl.driveSpeed = 0;
     entity.unitControl.vehicleBrake = false;
     if (entity.combat) entity.combat.lastSeenTarget.reset();
@@ -682,6 +692,19 @@ void GameSession::apply(const PlayerCommand& command) {
                             return true;
                         });
                 return;
+            } else if constexpr (std::is_same_v<Type, FormationMoveCommand>) {
+                if (!players_.find(command.player)) return;
+                const auto slots=planUnitFormation(world_,terrain_,gameplay_,mapChunksPerSide_,command.player,
+                    payload.units,payload.frontStart,payload.frontEnd,payload.style,payload.attackMove);
+                OrderFeedback feedback{command.player};
+                for (const auto& slot:slots) {
+                    if (!slot.valid) { feedback.record(OrderOutcome::unreachable); continue; }
+                    auto* unit=world_.findEntity(slot.entity);
+                    const auto kind=payload.attackMove ? TacticalOrderKind::attackMove : TacticalOrderKind::move;
+                    feedback.record(issueTacticalOrder(*unit,{kind,slot.position,0,slot.facingDegrees},payload.queued));
+                }
+                orderFeedback_.push_back(feedback);
+                return;
             } else if (entity == nullptr || entity->authority.owner != command.player) {
                 if constexpr (std::is_same_v<Type, PlaceBuildingCommand>)
                     placementEvents_.push_back(
@@ -691,6 +714,7 @@ void GameSession::apply(const PlayerCommand& command) {
                 if (gameplay_.permitsDirectControl(*entity) &&
                     (entity->authority.directController == 0 ||
                      entity->authority.directController == command.player)) {
+                    stopUnit(*entity);
                     entity->authority.directController = command.player;
                     entity->unitControl.directInput = {0, 0};
                     entity->unitControl.driveSpeed = 0;
@@ -764,8 +788,16 @@ void GameSession::apply(const PlayerCommand& command) {
                          *payload.position, gameplay_.matchRules().terrainEdgeMargin)))
                     return;
                 entity->production.rallyPoint = payload.position;
+            } else if constexpr (std::is_same_v<Type, TacticalOrderCommand>) {
+                OrderFeedback feedback{command.player};
+                feedback.record(issueTacticalOrder(*entity, payload.order, payload.queued));
+                orderFeedback_.push_back(feedback);
+            } else if constexpr (std::is_same_v<Type, SetCombatStanceCommand>) {
+                if (entity->unitControl && primaryWeapon(gameplay_, *entity) &&
+                    static_cast<unsigned>(payload.stance) <= static_cast<unsigned>(CombatStance::holdFire))
+                    entity->unitControl.combatStance = payload.stance;
             } else if constexpr (std::is_same_v<Type, MoveUnitCommand>) {
-                orderMove(*entity, payload.destination);
+                issueTacticalOrder(*entity, {TacticalOrderKind::move, payload.destination}, false);
             } else if constexpr (std::is_same_v<Type, GatherResourceCommand>) {
                 Entity* resource = world_.findEntity(payload.resource);
                 if (entity->battery && entity->battery.charge <= 0.0F) {
@@ -800,6 +832,10 @@ void GameSession::apply(const PlayerCommand& command) {
                                                    resource->resource.type, 0.0F});
                         return;
                     }
+                    entity->unitControl.tacticalOrder.reset();
+                    entity->unitControl.orderQueue.clear();
+                    entity->unitControl.tacticalEngaged = false;
+                    entity->unitControl.returningToAnchor = false;
                     entity->unitControl.order = UnitOrderKind::gather;
                     entity->unitControl.orderTarget = resource->id;
                     entity->unitControl.constructionQueue.clear();
@@ -831,6 +867,10 @@ void GameSession::apply(const PlayerCommand& command) {
                     !gameplay_.acceptsResource(BuildingArchetypeId{processor->archetype.value},
                                                ResourceId{entity->gatherer.carriedResource}))
                     return;
+                entity->unitControl.tacticalOrder.reset();
+                entity->unitControl.orderQueue.clear();
+                entity->unitControl.tacticalEngaged = false;
+                entity->unitControl.returningToAnchor = false;
                 entity->unitControl.constructionQueue.clear();
                 entity->gatherer.preferredProcessor = processor->id;
                 if (const auto* conversion = gameplay_.conversionFor(
@@ -919,19 +959,7 @@ void GameSession::apply(const PlayerCommand& command) {
                 if (entity->power)
                     entity->power.outputEnabled = payload.enabled;
             } else if constexpr (std::is_same_v<Type, AttackEntityCommand>) {
-                Entity* target = world_.findEntity(payload.target);
-                if (entity->unitControl && entity->combat && target &&
-                    validCombatTarget(gameplay_,players_,*entity,*target) &&
-                    combatTargetVisible(players_,*entity,*target,mapChunksPerSide_)) {
-                    clearGatherLoop(*entity);
-                    entity->unitControl.constructionQueue.clear();
-                    entity->unitControl.order = UnitOrderKind::attack;
-                    entity->unitControl.orderTarget = target->id;
-                    entity->unitControl.hasStrategicDestination = false;
-                    entity->combat.lastSeenTarget = glm::vec2{target->transform.position.x,target->transform.position.z};
-                    entity->transient.navigationGoalEntity=0;
-                    entity->transient.navigationPath.clear();
-                }
+                issueTacticalOrder(*entity, {TacticalOrderKind::attack, {}, payload.target}, false);
             } else if constexpr (std::is_same_v<Type, StartRecipeCommand>) {
                 if (!canStartRecipe(command.player, entity->id, payload.recipeId))
                     return;
@@ -1074,6 +1102,10 @@ void GameSession::apply(const PlayerCommand& command) {
                     !entity->battery.returningToCharge) {
                     clearGatherLoop(*entity);
                     entity->unitControl.constructionQueue.clear();
+                    entity->unitControl.tacticalOrder.reset();
+                    entity->unitControl.orderQueue.clear();
+                    entity->unitControl.tacticalEngaged = false;
+                    entity->unitControl.returningToAnchor = false;
                     entity->unitControl.order = UnitOrderKind::repair;
                     entity->unitControl.orderTarget = target->id;
                     entity->unitControl.strategicDestination = target->transform.position;
@@ -1115,13 +1147,198 @@ void GameSession::apply(const PlayerCommand& command) {
         command.payload);
 }
 
-void GameSession::orderMove(Entity& entity, glm::vec3 destination) {
+OrderOutcome GameSession::issueTacticalOrder(Entity& entity, TacticalOrder order, bool queued) {
+    if (!canReceiveTacticalOrder(gameplay_, entity, entity.authority.owner, order.kind)) return OrderOutcome::ineligible;
+    if (!std::isfinite(order.destination.x) || !std::isfinite(order.destination.y) ||
+        !std::isfinite(order.destination.z) ||
+        (order.facingDegrees && (!std::isfinite(*order.facingDegrees) || std::abs(*order.facingDegrees)>360))) return OrderOutcome::invalidTarget;
+    if (order.kind == TacticalOrderKind::attack) {
+        const auto* target = world_.findEntity(order.target);
+        if (!target || !validCombatTarget(gameplay_, players_, entity, *target) ||
+            !combatTargetVisible(players_, entity, *target, mapChunksPerSide_)) return OrderOutcome::invalidTarget;
+    }
+    if (order.kind == TacticalOrderKind::move || order.kind == TacticalOrderKind::attackMove) {
+        if (!MapArea{mapChunksPerSide_}.contains({order.destination.x, order.destination.z},
+                                               gameplay_.matchRules().terrainEdgeMargin)) return OrderOutcome::unreachable;
+    }
+    if (queued) {
+        if (entity.unitControl.orderQueue.size() >= 128) return OrderOutcome::queueFull;
+        entity.unitControl.orderQueue.push_back(order);
+        return OrderOutcome::queued;
+    }
+    if ((order.kind == TacticalOrderKind::move || order.kind == TacticalOrderKind::attackMove) &&
+        entity.battery && (entity.battery.returningToCharge || entity.battery.charge <= 0)) {
+        if (!entity.battery.returningToCharge) beginRecharge(entity);
+        return OrderOutcome::unavailable;
+    }
+    std::optional<std::vector<glm::vec3>> path;
+    if (order.kind == TacticalOrderKind::move || order.kind == TacticalOrderKind::attackMove) {
+        path = planMovePath(entity, order.destination, order.facingDegrees.has_value());
+        if (path->empty()) return OrderOutcome::unreachable;
+    }
+    stopUnit(entity);
+    entity.unitControl.constructionQueue.clear();
+    return beginTacticalOrder(entity, order, std::move(path)) ? OrderOutcome::accepted : OrderOutcome::invalidTarget;
+}
+
+std::vector<glm::vec3> GameSession::planMovePath(const Entity& entity, glm::vec3 destination, bool exactArrival) {
+    auto path = exactArrival
+        ? navigation_.findPath(terrain_, world_, entity.transform.position, destination,
+                              entity.flight ? 0.F : collisionRadius(gameplay_, entity.archetype),
+                              entity.id, navigationProfile(gameplay_, entity))
+        : findUnitArrivalPath(navigation_, world_, terrain_, gameplay_, mapChunksPerSide_, entity, destination);
+    // Navigation may return a nearest reachable point. An assigned formation slot must
+    // actually be reached; otherwise keep that member's previous order.
+    if (exactArrival && !path.empty() &&
+        glm::length(glm::vec2{path.back().x-destination.x,path.back().z-destination.z}) > .25F)
+        path.clear();
+    return path;
+}
+
+bool GameSession::beginTacticalOrder(Entity& entity, const TacticalOrder& order,
+                                   std::optional<std::vector<glm::vec3>> preparedPath) {
+    auto& unit = entity.unitControl;
+    if (order.kind == TacticalOrderKind::attack) {
+        const auto* target = world_.findEntity(order.target);
+        // A queued target can die or disappear before its turn. Do not reveal its location.
+        if (!target || !validCombatTarget(gameplay_, players_, entity, *target) ||
+            !combatTargetVisible(players_, entity, *target, mapChunksPerSide_)) return false;
+        unit.order = UnitOrderKind::attack;
+        unit.orderTarget = order.target;
+        entity.combat.lastSeenTarget = glm::vec2{target->transform.position.x, target->transform.position.z};
+    } else if (order.kind == TacticalOrderKind::hold) {
+        unit.order = UnitOrderKind::holdPosition;
+        unit.hasStrategicDestination = false;
+    } else {
+        if (!orderMove(entity, order.destination, order.facingDegrees.has_value(), std::move(preparedPath))) return false;
+    }
+    unit.tacticalOrder = order;
+    unit.tacticalEngaged = false;
+    unit.returningToAnchor = false;
+    return true;
+}
+
+void GameSession::updateTacticalOrder(Entity& entity, std::vector<EntityId>& destroyed) {
+    auto& unit = entity.unitControl;
+    if (entity.authority.directController != 0 ||
+        (entity.battery && (entity.battery.returningToCharge || entity.battery.charge <= 0))) return;
+    const bool attackMove = unit.tacticalOrder && unit.tacticalOrder->kind == TacticalOrderKind::attackMove;
+    const bool aggressive = unit.combatStance == CombatStance::aggressive;
+    const bool automaticFire = unit.combatStance != CombatStance::holdFire;
+    const auto* weapon = primaryWeapon(gameplay_, entity);
+    const float range = weapon ? stat(entity, GameplayStat::attackRange) : 0;
+    const float leash = range * gameplay_.matchRules().aggressivePursuitRangeMultiplier;
+    if (unit.tacticalEngaged) {
+        const auto* target = world_.findEntity(unit.orderTarget);
+        const auto anchor = unit.engagementAnchor;
+        if (!weapon || !automaticFire || (!attackMove && !unit.orderQueue.empty()) ||
+            unit.order != UnitOrderKind::attack || !target ||
+            !validCombatTarget(gameplay_, players_, entity, *target) ||
+            !combatTargetVisible(players_, entity, *target, mapChunksPerSide_) ||
+            (!aggressive && (boundaryClearance(gameplay_, entity, *target) > range ||
+                !clearFiringLine(world_, terrain_, gameplay_, entity, *target, *weapon))) ||
+            glm::length(glm::vec2{target->transform.position.x-anchor.x, target->transform.position.z-anchor.z}) > leash ||
+            glm::length(glm::vec2{entity.transform.position.x-anchor.x, entity.transform.position.z-anchor.z}) > leash) {
+            stopUnit(entity, false);
+            unit.tacticalEngaged = false;
+            if (attackMove) {
+                orderMove(entity, unit.tacticalOrder->destination, unit.tacticalOrder->facingDegrees.has_value());
+            } else if (unit.orderQueue.empty()) {
+                // The engagement origin is fixed, never advanced by a retreating target.
+                orderMove(entity, anchor, true);
+                unit.returningToAnchor = unit.order == UnitOrderKind::move;
+            }
+        }
+    }
+    const bool hold = unit.order == UnitOrderKind::holdPosition;
+    const bool idle = unit.order == UnitOrderKind::idle && !unit.tacticalOrder &&
+                      unit.orderQueue.empty() && unit.constructionQueue.empty() && !unit.returningToAnchor;
+    if (weapon && automaticFire &&
+        (hold || idle || (attackMove && !unit.tacticalEngaged && unit.order != UnitOrderKind::idle))) {
+        const bool stationary = hold || (!aggressive && idle);
+        const auto eligible = [&](const Entity& target) {
+            return validCombatTarget(gameplay_, players_, entity, target) &&
+                   combatTargetVisible(players_, entity, target, mapChunksPerSide_) &&
+                   boundaryClearance(gameplay_, entity, target) <= range &&
+                   ((aggressive && !hold) || clearFiringLine(world_, terrain_, gameplay_, entity, target, *weapon));
+        };
+        const Entity* selected = nullptr;
+        float nearest = std::numeric_limits<float>::infinity();
+        // Idle scans are staggered; retained targets still aim/fire every tick.
+        if (idle) {
+            const auto* retained = world_.findEntity(unit.orderTarget);
+            if (retained && eligible(*retained)) selected = retained;
+        }
+        if (!selected && (!idle || tick_ % gameplay_.matchRules().combatAcquisitionIntervalTicks ==
+                                 entity.id % gameplay_.matchRules().combatAcquisitionIntervalTicks)) {
+            for (const auto& target : world_.entities()) {
+                if (!eligible(target)) continue;
+                const float distance = boundaryClearance(gameplay_, entity, target);
+                if (distance < nearest || (distance == nearest && selected && target.id < selected->id)) {
+                    selected = &target; nearest = distance;
+                }
+            }
+        }
+        if (selected) {
+            unit.orderTarget = selected->id;
+            if (stationary) {
+                const float error = aimWeapon(entity, terrain_, *weapon, combatAimPoint(gameplay_, terrain_, *selected), static_cast<float>(fixedTickSeconds));
+                if (error <= 1 && entity.combat.cooldownRemaining <= .00001F)
+                    fireWeapon(entity, world_.findEntity(selected->id), destroyed);
+            } else {
+                unit.tacticalEngaged = true;
+                unit.engagementAnchor = entity.transform.position;
+                entity.combat.lastSeenTarget = glm::vec2{selected->transform.position.x, selected->transform.position.z};
+                unit.order = UnitOrderKind::attack;
+                unit.hasStrategicDestination = false;
+                entity.transient.navigationPath.clear();
+                entity.transient.navigationGoalEntity = 0;
+            }
+        } else if (stationary) unit.orderTarget = 0;
+    }
+    if (!automaticFire && (hold || idle)) unit.orderTarget = 0;
+    if (unit.order == UnitOrderKind::idle && unit.tacticalOrder && unit.tacticalOrder->facingDegrees) {
+        const auto* type=gameplay_.archetype(entity.archetype);
+        const float rate=type && !entity.flight ? type->movement.turnRateDegrees : 0;
+        const float facing=*unit.tacticalOrder->facingDegrees;
+        float error=turnToward(entity,facing,rate,static_cast<float>(fixedTickSeconds));
+        if (weapon && weapon->turretTurnRateDegrees>0) {
+            const float angle=glm::radians(facing);
+            auto aim=entity.transform.position;
+            aim.y+=terrain_.entityBaseHeight(entity.id,aim.x,aim.z)+weapon->muzzleHeight;
+            aim.x+=std::sin(angle)*50; aim.z+=std::cos(angle)*50;
+            error=std::max(error,aimWeapon(entity,terrain_,*weapon,aim,static_cast<float>(fixedTickSeconds)));
+        }
+        if (error>.5F) return; // Queued orders wait for hull and turret arrival facing.
+    }
+    if (unit.order == UnitOrderKind::idle) {
+        unit.returningToAnchor = false;
+        unit.tacticalOrder.reset();
+        unit.tacticalEngaged = false;
+        // Failed or obsolete queued orders are skipped, with a fixed queue-size bound.
+        while (!unit.orderQueue.empty()) {
+            const auto next = unit.orderQueue.front();
+            unit.orderQueue.pop_front();
+            entity.transient.navigationPath.clear();
+            entity.transient.navigationWaypoint = 0;
+            entity.transient.navigationGoalEntity = 0;
+            if (beginTacticalOrder(entity, next) && unit.order != UnitOrderKind::idle) break;
+            OrderFeedback feedback{entity.authority.owner};
+            feedback.record(OrderOutcome::unreachable);
+            orderFeedback_.push_back(feedback);
+            unit.tacticalOrder.reset();
+        }
+    }
+}
+
+bool GameSession::orderMove(Entity& entity, glm::vec3 destination, bool exactArrival,
+                            std::optional<std::vector<glm::vec3>> preparedPath) {
     if (!entity.unitControl)
-        return;
+        return false;
     if (entity.battery && (entity.battery.charge <= 0.0F || entity.battery.returningToCharge)) {
         if (!entity.battery.returningToCharge)
             beginRecharge(entity);
-        return;
+        return false;
     }
     clearGatherLoop(entity);
     if (entity.combat) entity.combat.lastSeenTarget.reset();
@@ -1131,8 +1348,8 @@ void GameSession::orderMove(Entity& entity, glm::vec3 destination) {
     entity.unitControl.orderTarget = 0;
     entity.unitControl.strategicDestination = destination;
     entity.unitControl.hasStrategicDestination = true;
-    entity.transient.navigationPath = findUnitArrivalPath(
-        navigation_, world_, terrain_, gameplay_, mapChunksPerSide_, entity, destination);
+    entity.transient.navigationPath = preparedPath ? std::move(*preparedPath)
+        : planMovePath(entity, destination, exactArrival);
     entity.transient.navigationWaypoint = 0;
     if (!entity.transient.navigationPath.empty()) {
         entity.unitControl.strategicDestination = entity.transient.navigationPath.back();
@@ -1142,6 +1359,7 @@ void GameSession::orderMove(Entity& entity, glm::vec3 destination) {
         entity.unitControl.order = UnitOrderKind::idle;
         entity.transient.navigationRetrySeconds = 0.0F;
     }
+    return entity.unitControl.hasStrategicDestination;
 }
 
 void GameSession::seekFiringPosition(Entity& actor, const Entity& target, float range) {
@@ -1169,6 +1387,10 @@ void GameSession::seekFiringPosition(Entity& actor, const Entity& target, float 
                 point.x, point.y, navigationProfile(gameplay_, actor).domains) <= 0)
             continue;
         candidate.transform.position = {point.x, actor.transform.position.y, point.y};
+        if (actor.unitControl.tacticalEngaged &&
+            glm::length(point - glm::vec2{actor.unitControl.engagementAnchor.x, actor.unitControl.engagementAnchor.z}) >
+                range * gameplay_.matchRules().aggressivePursuitRangeMultiplier)
+            continue;
         if (boundaryClearance(gameplay_, candidate, target) > range ||
             !clearFiringLine(world_, terrain_, gameplay_, candidate, target, *weapon))
             continue;
@@ -1197,16 +1419,20 @@ void GameSession::seekFiringPosition(Entity& actor, const Entity& target, float 
 
 void GameSession::updateAttack(Entity& actor, std::vector<EntityId>& destroyed) {
     auto* target = world_.findEntity(actor.unitControl.orderTarget);
-    if (!target || !combatTargetVisible(players_, actor, *target, mapChunksPerSide_)) {
+    if (!target) {
+        stopUnit(actor, false);
+        return;
+    }
+    if (!combatTargetVisible(players_, actor, *target, mapChunksPerSide_)) {
         const auto last = actor.combat.lastSeenTarget;
         if (last)
             orderMove(actor, {last->x, 0, last->y});
         else
-            stopUnit(actor);
+            stopUnit(actor, false);
         return;
     }
     if (!validCombatTarget(gameplay_, players_, actor, *target)) {
-        stopUnit(actor);
+        stopUnit(actor, false);
         return;
     }
     actor.combat.lastSeenTarget =
@@ -1219,12 +1445,23 @@ void GameSession::updateAttack(Entity& actor, std::vector<EntityId>& destroyed) 
                                      static_cast<float>(fixedTickSeconds));
     const float range = stat(actor, GameplayStat::attackRange);
     actor.transient.firingLineBlocked = false;
+    if (actor.unitControl.tacticalEngaged && actor.unitControl.combatStance != CombatStance::aggressive &&
+        (boundaryClearance(gameplay_, actor, *target) > range ||
+         !clearFiringLine(world_, terrain_, gameplay_, actor, *target, *weapon))) {
+        stopUnit(actor, false);
+        return;
+    }
     if (boundaryClearance(gameplay_, actor, *target) > range) {
         // A route around cover may briefly leave weapon range. Finish that route rather
         // than replacing it with an approach to the same blocked edge of the range ring.
         if (!(actor.unitControl.hasStrategicDestination &&
               actor.transient.navigationGoalEntity == 0))
             routeToInteraction(gameplay_, actor, *target, range);
+        if (actor.unitControl.tacticalEngaged &&
+            glm::length(glm::vec2{actor.unitControl.strategicDestination.x - actor.unitControl.engagementAnchor.x,
+                                  actor.unitControl.strategicDestination.z - actor.unitControl.engagementAnchor.z}) >
+                range * gameplay_.matchRules().aggressivePursuitRangeMultiplier)
+            stopUnit(actor, false);
         return;
     }
     if (!clearFiringLine(world_, terrain_, gameplay_, actor, *target, *weapon)) {
@@ -1310,8 +1547,8 @@ void GameSession::fireWeapon(Entity& actor, Entity* target, std::vector<EntityId
     if (target->health.current <= 0) {
         destroyed.push_back(target->id);
         combatShots_.back().destroyed = true;
-        if (actor.authority.directController == 0)
-            stopUnit(actor);
+        if (actor.authority.directController == 0 && actor.unitControl.order == UnitOrderKind::attack)
+            stopUnit(actor, false);
     }
 }
 
@@ -1340,6 +1577,7 @@ void GameSession::simulateTick() {
                     type->resourceCapacity, entity.resource.remaining + type->rawProductionPerTick);
         }
         if (entity.unitControl) {
+            updateTacticalOrder(entity, destroyed);
             auto& unit = entity.unitControl;
             if (unit.order == UnitOrderKind::construct) {
                 const auto* target = world_.findEntity(unit.orderTarget);
@@ -2267,6 +2505,7 @@ void GameSession::replaceWorld(std::vector<Entity> entities,
     powerEvents_.clear();
     combatShots_.clear();
     placementEvents_.clear();
+    orderFeedback_.clear();
     updateExploration();
 }
 

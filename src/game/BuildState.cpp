@@ -218,7 +218,6 @@ void BuildState::handleEvent(const SDL_Event& event) {
     }
     if (event.type == SDL_EVENT_MOUSE_MOTION && mousePanning_) {
         camera_.dragPan(event.motion.xrel, event.motion.yrel);
-        camera_.orbit(event.motion.xrel, event.motion.yrel);
         return;
     }
     if (event.type == SDL_EVENT_MOUSE_MOTION) {
@@ -233,6 +232,9 @@ void BuildState::handleEvent(const SDL_Event& event) {
 }
 
 void BuildState::update(float deltaSeconds) {
+    const float yaw=float(config_.keybinds.held("camera_rotate_left",input_))-float(config_.keybinds.held("camera_rotate_right",input_));
+    const float pitch=float(config_.keybinds.held("camera_pitch_up",input_))-float(config_.keybinds.held("camera_pitch_down",input_));
+    camera_.orbit(yaw*220.F*deltaSeconds,pitch*180.F*deltaSeconds);
     forward_ = config_.keybinds.held("forward", input_);
     backward_ = config_.keybinds.held("backward", input_);
     left_ = config_.keybinds.held("left", input_);

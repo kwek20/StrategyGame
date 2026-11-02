@@ -22,6 +22,8 @@
   "buildPalette": ["command_hub", "alloy_processor", "fuel_processor", "synthetic_mine", "basic_generator", "storage_silo", "electricity_pole", "charging_pad", "resource_extractor", "tank_factory", "sensor_tower"],
   "generatedResourceFields": ["scrap_field", "oil_field", "uranium_field"],
   "foliageDensityMultiplier": 2.0,
+  "aggressivePursuitRangeMultiplier": 2.0,
+  "combatAcquisitionIntervalTicks": 6,
   "vegetation": [
     {"archetype": "foliage_conifer_1", "stream": "vegetation.conifer_1", "spacingGroup": "trees", "coverage": 0.55, "densityScale": 180, "clustersPerChunk": 0.45, "minimumInstancesPerCluster": 2, "maximumInstancesPerCluster": 4, "minimumClusterRadius": 7, "maximumClusterRadius": 14, "allowedBiomes": ["temperate_plain", "upland"], "allowedSurfaces": ["grass", "upland_grass"], "forbiddenTerrainTags": ["shoreline"], "maximumSlopeDegrees": 18, "minimumSpacing": 5.5, "minimumScale": 0.8, "maximumScale": 1.25},
     {"archetype": "foliage_conifer_2", "stream": "vegetation.conifer_2", "spacingGroup": "trees", "coverage": 0.48, "densityScale": 210, "clustersPerChunk": 0.35, "minimumInstancesPerCluster": 2, "maximumInstancesPerCluster": 4, "minimumClusterRadius": 7, "maximumClusterRadius": 14, "allowedBiomes": ["dry_lowland", "temperate_plain", "upland"], "allowedSurfaces": ["dry_ground", "grass", "upland_grass"], "forbiddenTerrainTags": ["shoreline"], "maximumSlopeDegrees": 20, "minimumSpacing": 5.5, "minimumScale": 0.75, "maximumScale": 1.2},

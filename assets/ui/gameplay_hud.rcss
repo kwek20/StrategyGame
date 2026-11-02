@@ -407,6 +407,12 @@ button:hover, button:focus {
     min-height: 34dp;
     margin-right: .35vw;
 }
+.selection-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6dp;
+    margin-top: 8dp;
+}
 .selection-group {
     display: flex;
     align-items: center;

@@ -3,6 +3,7 @@
 #include "players/Player.hpp"
 #include "gameplay/DefinitionRegistry.hpp"
 #include "world/Entity.hpp"
+#include "simulation/UnitFormation.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -97,6 +98,26 @@ struct DirectVehicleInputCommand {
     bool brake{false};
 };
 
+struct TacticalOrderCommand {
+    EntityId entity{};
+    TacticalOrder order;
+    bool queued{};
+};
+
+struct FormationMoveCommand {
+    EntityId entity{};
+    std::vector<EntityId> units;
+    glm::vec2 frontStart{}, frontEnd{};
+    FormationStyle style{FormationStyle::loose};
+    bool queued{};
+    bool attackMove{};
+};
+
+struct SetCombatStanceCommand {
+    EntityId entity{};
+    CombatStance stance{CombatStance::defensive};
+};
+
 using CommandPayload = std::variant<PossessUnitCommand,
                                     ReleaseUnitCommand,
                                     DirectUnitInputCommand,
@@ -127,7 +148,10 @@ using CommandPayload = std::variant<PossessUnitCommand,
                                     SetRallyPointCommand,
                                     AimWeaponCommand,
                                     GrantResourcesCommand,
-                                    DirectVehicleInputCommand>;
+                                    DirectVehicleInputCommand,
+                                    TacticalOrderCommand,
+                                    FormationMoveCommand,
+                                    SetCombatStanceCommand>;
 // Keep new commands appended so their serialized variant indices remain stable.
 
 struct PlayerCommand {

@@ -69,6 +69,15 @@ const WeaponDefinition* primaryWeapon(const DefinitionRegistry& definitions, con
                ? definitions.weapon(type->weapons.front())
                : nullptr;
 }
+bool canReceiveTacticalOrder(const DefinitionRegistry& definitions, const Entity& unit,
+                             PlayerId player, TacticalOrderKind kind) {
+    return player != 0 && unit.authority.owner == player && unit.unitControl &&
+           unit.authority.directController == 0 && (!unit.health || unit.health.current > 0) &&
+           static_cast<unsigned>(kind) <= static_cast<unsigned>(TacticalOrderKind::hold) &&
+           ((kind != TacticalOrderKind::attack && kind != TacticalOrderKind::attackMove) ||
+            primaryWeapon(definitions, unit));
+}
+
 bool validCombatTarget(const DefinitionRegistry& definitions,
                        const PlayerRegistry& players,
                        const Entity& actor,

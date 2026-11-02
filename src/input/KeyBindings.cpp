@@ -85,17 +85,21 @@ const std::vector<InputAction>& inputActions() {
         add("camera_pan",
             "camera",
             strategy | placement | editor,
-            drag(SDL_BUTTON_RIGHT),
+            drag(SDL_BUTTON_MIDDLE),
             {},
             true,
             true);
         add("camera_orbit",
             "camera",
             strategy | placement | editor,
-            drag(SDL_BUTTON_MIDDLE),
+            {},
             {},
             true,
             true);
+        add("camera_rotate_left", "camera", strategy | placement | editor, key(SDLK_LEFT), {}, true, true);
+        add("camera_rotate_right", "camera", strategy | placement | editor, key(SDLK_RIGHT), {}, true, true);
+        add("camera_pitch_up", "camera", strategy | placement | editor, key(SDLK_UP), {}, true, true);
+        add("camera_pitch_down", "camera", strategy | placement | editor, key(SDLK_DOWN), {}, true, true);
         add("zoom_in",
             "camera",
             strategy | placement | direct | editor,
@@ -121,6 +125,13 @@ const std::vector<InputAction>& inputActions() {
         add("copy_building", "building", strategy, key(SDLK_B));
         add("order", "orders", strategy, mouse(SDL_BUTTON_RIGHT), {}, true);
         add("stop", "orders", strategy, key(SDLK_X));
+        add("attack_order", "orders", strategy, key(SDLK_J), {}, true);
+        add("move_order", "orders", strategy, key(SDLK_M), {}, true);
+        add("hold_position", "orders", strategy, key(SDLK_K), {}, true);
+        add("stance.aggressive", "orders", strategy, {}, {}, true);
+        add("stance.defensive", "orders", strategy, {}, {}, true);
+        add("stance.hold_fire", "orders", strategy, {}, {}, true);
+        add("queue_order", "orders", strategy, modifier(2), {}, false, true);
         add("cancel_construction", "building", strategy, key(SDLK_DELETE));
         add("possess", "direct", strategy | direct, key(SDLK_P));
         add("unit_forward", "foot", foot, key(SDLK_W), {}, true, true);
@@ -331,6 +342,8 @@ KeyBindings::conflicts(std::string_view id, unsigned slot, const InputBinding& p
         if (!(action->contexts & other.contexts))
             continue;
         // These independent modifiers deliberately share Shift in strategy mode.
+        if ((id == "queue_order" && (other.id == "selection_add" || other.id == "camera_fast")) ||
+            (other.id == "queue_order" && (id == "selection_add" || id == "camera_fast"))) continue;
         if ((id == "camera_fast" && other.id == "selection_add") ||
             (id == "selection_add" && other.id == "camera_fast"))
             continue;
@@ -341,15 +354,6 @@ KeyBindings::conflicts(std::string_view id, unsigned slot, const InputBinding& p
             if (!(other.id == id && i == slot) &&
                 overlaps(
                     proposed, found->second[i], action->extraModifiers, other.extraModifiers)) {
-                const bool panClick =
-                    ((id == "camera_pan" &&
-                      (other.id == "order" || other.id == "rotate_building")) ||
-                     (other.id == "camera_pan" && (id == "order" || id == "rotate_building"))) &&
-                    proposed.device != found->second[i].device &&
-                    (proposed.device == BindingDevice::drag ||
-                     found->second[i].device == BindingDevice::drag);
-                if (panClick)
-                    continue;
                 result.push_back(other.id);
                 break;
             }
@@ -360,10 +364,10 @@ void KeyBindings::applyPreset(std::string_view preset) {
     reset();
     if (preset != "grid")
         return;
-    for (const auto& [id, code] : {std::pair{"forward", SDLK_UP},
-                                   {"backward", SDLK_DOWN},
-                                   {"left", SDLK_LEFT},
-                                   {"right", SDLK_RIGHT}})
+    for (const auto& [id, code] : {std::pair{"forward", SDLK_KP_8},
+                                   {"backward", SDLK_KP_2},
+                                   {"left", SDLK_KP_4},
+                                   {"right", SDLK_KP_6}})
         values[id][0] = key(code);
     const SDL_Keycode grid[]{SDLK_Q,
                              SDLK_W,

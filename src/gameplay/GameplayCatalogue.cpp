@@ -1561,6 +1561,12 @@ void DefinitionRegistry::loadRules(const std::filesystem::path& path) {
     matchRules_.maximumResourceSlope = number("maximumResourceSlope");
     matchRules_.baseExclusionRadius = number("baseExclusionRadius");
     matchRules_.foliageDensityMultiplier = number("foliageDensityMultiplier");
+    matchRules_.aggressivePursuitRangeMultiplier = number("aggressivePursuitRangeMultiplier");
+    if (!std::isfinite(matchRules_.aggressivePursuitRangeMultiplier) || matchRules_.aggressivePursuitRangeMultiplier < 1 ||
+        !data.HasMember("combatAcquisitionIntervalTicks") || !data["combatAcquisitionIntervalTicks"].IsUint() ||
+        data["combatAcquisitionIntervalTicks"].GetUint() == 0 || data["combatAcquisitionIntervalTicks"].GetUint() > 30)
+        throw std::runtime_error("Invalid combat stance rules");
+    matchRules_.combatAcquisitionIntervalTicks = data["combatAcquisitionIntervalTicks"].GetUint();
     if (matchRules_.foliageDensityMultiplier <= 0.0F)
         throw std::runtime_error("Match rules require a positive foliageDensityMultiplier");
     if (!data.HasMember("unitLimit") || !data["unitLimit"].IsUint() ||

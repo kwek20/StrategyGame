@@ -16,15 +16,1254 @@
             "muted": false
         },
         "keybinds": {
-            "backward": 115,
-            "debug": 1073741884,
-            "forward": 119,
-            "left": 97,
-            "pause": 27,
-            "power_debug": 1073741888,
-            "right": 100,
-            "terrain_debug": 1073741885,
-            "water_debug": 1073741887
+            "action_1": [
+                {
+                    "device": 0,
+                    "code": 49,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_10": [
+                {
+                    "device": 0,
+                    "code": 48,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_11": [
+                {
+                    "device": 0,
+                    "code": 45,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_12": [
+                {
+                    "device": 0,
+                    "code": 61,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_2": [
+                {
+                    "device": 0,
+                    "code": 50,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_3": [
+                {
+                    "device": 0,
+                    "code": 51,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_4": [
+                {
+                    "device": 0,
+                    "code": 52,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_5": [
+                {
+                    "device": 0,
+                    "code": 53,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_6": [
+                {
+                    "device": 0,
+                    "code": 54,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_7": [
+                {
+                    "device": 0,
+                    "code": 55,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_8": [
+                {
+                    "device": 0,
+                    "code": 56,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "action_9": [
+                {
+                    "device": 0,
+                    "code": 57,
+                    "modifiers": 4
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_aim_zoom": [
+                {
+                    "device": 1,
+                    "code": 3,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_fire": [
+                {
+                    "device": 1,
+                    "code": 1,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_pitch_down": [
+                {
+                    "device": 0,
+                    "code": 1073741906,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_pitch_up": [
+                {
+                    "device": 0,
+                    "code": 1073741905,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_roll_left": [
+                {
+                    "device": 0,
+                    "code": 97,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_roll_right": [
+                {
+                    "device": 0,
+                    "code": 100,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_throttle_down": [
+                {
+                    "device": 0,
+                    "code": 115,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_throttle_up": [
+                {
+                    "device": 0,
+                    "code": 119,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_yaw_left": [
+                {
+                    "device": 0,
+                    "code": 113,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "aircraft_yaw_right": [
+                {
+                    "device": 0,
+                    "code": 101,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "all_idle_drones": [
+                {
+                    "device": 0,
+                    "code": 46,
+                    "modifiers": 2
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_1": [
+                {
+                    "device": 0,
+                    "code": 49,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_10": [
+                {
+                    "device": 0,
+                    "code": 48,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_2": [
+                {
+                    "device": 0,
+                    "code": 50,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_3": [
+                {
+                    "device": 0,
+                    "code": 51,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_4": [
+                {
+                    "device": 0,
+                    "code": 52,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_5": [
+                {
+                    "device": 0,
+                    "code": 53,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_6": [
+                {
+                    "device": 0,
+                    "code": 54,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_7": [
+                {
+                    "device": 0,
+                    "code": 55,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_8": [
+                {
+                    "device": 0,
+                    "code": 56,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "assign_group_9": [
+                {
+                    "device": 0,
+                    "code": 57,
+                    "modifiers": 1
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "attack_order": [
+                {
+                    "device": 0,
+                    "code": 106,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "backward": [
+                {
+                    "device": 0,
+                    "code": 115,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "camera_fast": [
+                {
+                    "device": 4,
+                    "code": 2,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "camera_orbit": [
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "camera_pan": [
+                {
+                    "device": 2,
+                    "code": 2,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "cancel_construction": [
+                {
+                    "device": 0,
+                    "code": 127,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "cancel_placement": [
+                {
+                    "device": 0,
+                    "code": 27,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "copy_building": [
+                {
+                    "device": 0,
+                    "code": 98,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "debug": [
+                {
+                    "device": 0,
+                    "code": 1073741884,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_exit": [
+                {
+                    "device": 0,
+                    "code": 27,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_save": [
+                {
+                    "device": 0,
+                    "code": 1073741886,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_slot_1": [
+                {
+                    "device": 0,
+                    "code": 49,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_slot_2": [
+                {
+                    "device": 0,
+                    "code": 50,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_slot_3": [
+                {
+                    "device": 0,
+                    "code": 51,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_slot_4": [
+                {
+                    "device": 0,
+                    "code": 52,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_slot_5": [
+                {
+                    "device": 0,
+                    "code": 53,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_slot_6": [
+                {
+                    "device": 0,
+                    "code": 54,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_slot_7": [
+                {
+                    "device": 0,
+                    "code": 55,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_slot_8": [
+                {
+                    "device": 0,
+                    "code": 56,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_slot_9": [
+                {
+                    "device": 0,
+                    "code": 57,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_team": [
+                {
+                    "device": 0,
+                    "code": 116,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "editor_undo": [
+                {
+                    "device": 0,
+                    "code": 8,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "focus_hub": [
+                {
+                    "device": 0,
+                    "code": 104,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "forward": [
+                {
+                    "device": 0,
+                    "code": 119,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_1": [
+                {
+                    "device": 0,
+                    "code": 49,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_10": [
+                {
+                    "device": 0,
+                    "code": 48,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_2": [
+                {
+                    "device": 0,
+                    "code": 50,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_3": [
+                {
+                    "device": 0,
+                    "code": 51,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_4": [
+                {
+                    "device": 0,
+                    "code": 52,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_5": [
+                {
+                    "device": 0,
+                    "code": 53,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_6": [
+                {
+                    "device": 0,
+                    "code": 54,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_7": [
+                {
+                    "device": 0,
+                    "code": 55,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_8": [
+                {
+                    "device": 0,
+                    "code": 56,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "group_9": [
+                {
+                    "device": 0,
+                    "code": 57,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "hold_position": [
+                {
+                    "device": 0,
+                    "code": 107,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "idle_drone": [
+                {
+                    "device": 0,
+                    "code": 46,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "left": [
+                {
+                    "device": 0,
+                    "code": 97,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "move_order": [
+                {
+                    "device": 0,
+                    "code": 109,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "order": [
+                {
+                    "device": 1,
+                    "code": 3,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "pause": [
+                {
+                    "device": 0,
+                    "code": 27,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "place": [
+                {
+                    "device": 1,
+                    "code": 1,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "possess": [
+                {
+                    "device": 0,
+                    "code": 112,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "power_debug": [
+                {
+                    "device": 0,
+                    "code": 1073741888,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "queue_order": [
+                {
+                    "device": 4,
+                    "code": 2,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "quick_load": [
+                {
+                    "device": 0,
+                    "code": 1073741890,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "quick_save": [
+                {
+                    "device": 0,
+                    "code": 1073741886,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "range_lock": [
+                {
+                    "device": 4,
+                    "code": 1,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "repeat_build": [
+                {
+                    "device": 4,
+                    "code": 2,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "right": [
+                {
+                    "device": 0,
+                    "code": 100,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "rotate_building": [
+                {
+                    "device": 1,
+                    "code": 3,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 114,
+                    "modifiers": 0
+                }
+            ],
+            "select": [
+                {
+                    "device": 1,
+                    "code": 1,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "selection_add": [
+                {
+                    "device": 4,
+                    "code": 2,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "stop": [
+                {
+                    "device": 0,
+                    "code": 120,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "terrain_debug": [
+                {
+                    "device": 0,
+                    "code": 1073741885,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "unit_aim_zoom": [
+                {
+                    "device": 1,
+                    "code": 3,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "unit_backward": [
+                {
+                    "device": 0,
+                    "code": 115,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "unit_fire": [
+                {
+                    "device": 1,
+                    "code": 1,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "unit_forward": [
+                {
+                    "device": 0,
+                    "code": 119,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "unit_left": [
+                {
+                    "device": 0,
+                    "code": 97,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "unit_right": [
+                {
+                    "device": 0,
+                    "code": 100,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "unit_run": [
+                {
+                    "device": 4,
+                    "code": 2,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "vehicle_aim_zoom": [
+                {
+                    "device": 1,
+                    "code": 3,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "vehicle_backward": [
+                {
+                    "device": 0,
+                    "code": 115,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "vehicle_brake": [
+                {
+                    "device": 0,
+                    "code": 32,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "vehicle_fire": [
+                {
+                    "device": 1,
+                    "code": 1,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "vehicle_forward": [
+                {
+                    "device": 0,
+                    "code": 119,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "vehicle_left": [
+                {
+                    "device": 0,
+                    "code": 97,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "vehicle_right": [
+                {
+                    "device": 0,
+                    "code": 100,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "water_debug": [
+                {
+                    "device": 0,
+                    "code": 1073741887,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "zoom_in": [
+                {
+                    "device": 3,
+                    "code": 1,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ],
+            "zoom_out": [
+                {
+                    "device": 3,
+                    "code": -1,
+                    "modifiers": 0
+                },
+                {
+                    "device": 0,
+                    "code": 0,
+                    "modifiers": 0
+                }
+            ]
         }
     }
 }

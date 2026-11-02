@@ -44,7 +44,17 @@ enum class UnitOrderKind : std::uint8_t {
     repair,
     returningToCharge,
     charging,
-    stranded
+    stranded,
+    holdPosition
+};
+
+enum class TacticalOrderKind : std::uint8_t { move, attack, attackMove, hold };
+enum class CombatStance : std::uint8_t { aggressive, defensive, holdFire };
+struct TacticalOrder {
+    TacticalOrderKind kind{TacticalOrderKind::move};
+    glm::vec3 destination{0};
+    EntityId target{};
+    std::optional<float> facingDegrees;
 };
 
 enum class EntityKind : std::uint8_t { decoration, unit, building, resource };
@@ -69,6 +79,12 @@ struct UnitComponent {
     UnitOrderKind order{UnitOrderKind::idle};
     EntityId orderTarget{0};
     std::deque<EntityId> constructionQueue;
+    std::optional<TacticalOrder> tacticalOrder;
+    std::deque<TacticalOrder> orderQueue;
+    glm::vec3 engagementAnchor{0};
+    bool tacticalEngaged{};
+    CombatStance combatStance{CombatStance::defensive};
+    bool returningToAnchor{};
 };
 
 struct Health {

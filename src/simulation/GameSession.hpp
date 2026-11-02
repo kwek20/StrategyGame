@@ -6,6 +6,7 @@
 #include "simulation/Command.hpp"
 #include "simulation/CombatShotEvent.hpp"
 #include "simulation/PlacementEvent.hpp"
+#include "simulation/OrderFeedback.hpp"
 #include "simulation/PowerEvent.hpp"
 #include "simulation/PowerGridSystem.hpp"
 #include "simulation/ResourceEvent.hpp"
@@ -119,6 +120,11 @@ class GameSession final {
         placementEvents_.clear();
         return result;
     }
+    [[nodiscard]] std::vector<OrderFeedback> consumeOrderFeedback() {
+        auto result = std::move(orderFeedback_);
+        orderFeedback_.clear();
+        return result;
+    }
 
   private:
     PlayerRegistry players_;
@@ -142,10 +148,12 @@ class GameSession final {
     std::vector<PowerEvent> powerEvents_;
     std::vector<PlacementEvent> placementEvents_;
     std::vector<CombatShotEvent> combatShots_;
+    std::vector<OrderFeedback> orderFeedback_;
     PowerGridSystem powerGridSystem_;
 
     void simulateTick();
-    void orderMove(Entity& entity, glm::vec3 destination);
+    bool orderMove(Entity& entity, glm::vec3 destination, bool exactArrival = false,
+                   std::optional<std::vector<glm::vec3>> preparedPath = std::nullopt);
     void updateAttack(Entity& entity, std::vector<EntityId>& destroyed);
     void fireWeapon(Entity& entity, Entity* target, std::vector<EntityId>& destroyed);
     void seekFiringPosition(Entity& entity, const Entity& target, float range);
@@ -153,7 +161,12 @@ class GameSession final {
     void orderConstruction(Entity& builder, Entity& building, bool queued);
     void beginRecharge(Entity& entity);
     void finishRecharge(Entity& entity);
-    void stopUnit(Entity& entity);
+    void stopUnit(Entity& entity, bool clearOrders = true);
+    OrderOutcome issueTacticalOrder(Entity& entity, TacticalOrder order, bool queued);
+    bool beginTacticalOrder(Entity& entity, const TacticalOrder& order,
+                           std::optional<std::vector<glm::vec3>> preparedPath = std::nullopt);
+    std::vector<glm::vec3> planMovePath(const Entity&, glm::vec3 destination, bool exactArrival);
+    void updateTacticalOrder(Entity& entity, std::vector<EntityId>& destroyed);
     [[nodiscard]] Entity* nextResourceNode(const Entity& depletedNode);
     void updateExploration();
     [[nodiscard]] float stat(const Entity& entity, GameplayStat stat) const;

@@ -115,6 +115,7 @@ target_link_libraries(strategy_gameplay PUBLIC strategy_world RapidJSON)
 # Presentation-ready data assembled outside the renderer.
 add_library(strategy_ui_model STATIC
     src/ui/EntityHudModel.cpp
+    src/ui/OrderOverlay.cpp
 )
 strategy_target(strategy_ui_model)
 target_link_libraries(strategy_ui_model
@@ -126,6 +127,7 @@ add_library(strategy_simulation STATIC
     src/simulation/CombatRules.cpp
     src/simulation/VehicleControl.cpp
     src/simulation/UnitDeployment.cpp
+    src/simulation/UnitFormation.cpp
     src/simulation/UnitMovement.cpp
     src/simulation/GameSession.cpp
     src/simulation/CommandCodec.cpp
@@ -336,6 +338,16 @@ if(STRATEGY_BUILD_TESTS)
     add_test(NAME construction_queue COMMAND construction_queue_tests)
     set_tests_properties(construction_queue PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     add_executable(tank_combat_tests tests/TankCombatTests.cpp tests/TestMain.cpp)
+    add_executable(formation_tests tests/FormationTests.cpp tests/TestMain.cpp)
+    strategy_target(formation_tests)
+    target_link_libraries(formation_tests PRIVATE strategy_simulation strategy_persistence)
+    add_test(NAME unit_formations COMMAND formation_tests)
+    set_tests_properties(unit_formations PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 120)
+    add_executable(tactical_order_tests tests/TacticalOrderTests.cpp tests/TestMain.cpp)
+    strategy_target(tactical_order_tests)
+    target_link_libraries(tactical_order_tests PRIVATE strategy_simulation strategy_persistence)
+    add_test(NAME unit_tactical_orders COMMAND tactical_order_tests)
+    set_tests_properties(unit_tactical_orders PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 120)
     add_executable(unit_movement_tests tests/UnitMovementTests.cpp tests/TestMain.cpp)
     strategy_target(unit_movement_tests)
     target_link_libraries(unit_movement_tests PRIVATE strategy_simulation)
@@ -427,6 +439,11 @@ if(STRATEGY_BUILD_TESTS)
     strategy_target(entity_hud_model_tests)
     target_link_libraries(entity_hud_model_tests PRIVATE strategy_ui_model)
     add_test(NAME entity_hud_model COMMAND entity_hud_model_tests)
+    add_executable(order_overlay_tests tests/OrderOverlayTests.cpp tests/TestMain.cpp)
+    strategy_target(order_overlay_tests)
+    target_link_libraries(order_overlay_tests PRIVATE strategy_ui_model)
+    add_test(NAME order_overlay COMMAND order_overlay_tests)
+    set_tests_properties(order_overlay PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(entity_hud_model PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
     add_executable(definition_registry_tests tests/DefinitionRegistryTests.cpp)
@@ -509,6 +526,8 @@ if(STRATEGY_BUILD_TESTS)
         ENVIRONMENT "STRATEGY_RENDER_CASE=tank_factory")
     add_test(NAME tank_combat_visuals COMMAND renderer_integration_tests)
     add_test(NAME tank_direct_controls COMMAND renderer_integration_tests)
+    add_test(NAME formation_controls COMMAND renderer_integration_tests)
+    set_tests_properties(formation_controls PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" ENVIRONMENT "STRATEGY_RENDER_CASE=formation_controls")
     set_tests_properties(tank_direct_controls PROPERTIES
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         ENVIRONMENT "STRATEGY_RENDER_CASE=tank_controls")
@@ -553,7 +572,10 @@ if(STRATEGY_BUILD_TESTS)
     set_tests_properties(session_move_placement PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
     set(STRATEGY_TEST_TARGETS
+        order_overlay_tests
         unit_movement_tests
+        tactical_order_tests
+        formation_tests
         session_move_placement_tests
         visibility_grid_tests
         character_traversal_tests

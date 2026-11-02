@@ -74,7 +74,9 @@ All controls are authoritative, serializable commands and are included in save s
 The HUD uses one **Toggle connection** action: click an endpoint to connect or disconnect its
 existing link. Discharge remains simulation/save state, but has no HUD toggle. Ordinary gameplay
 shows sagging cables for local connections and dashed cyan cables for unfinished links; the
-diagnostic overlay still shows power flow and failures.
+grid overlay recolors those same cables green for connected, amber for underpowered and red
+for offline/disconnected endpoints. It adds no separate connection lines and retains world
+depth occlusion. Debug mode retains device-priority markers and numerical allocation details.
 
 Generators retain their no-intake rule regardless of these controls.
 

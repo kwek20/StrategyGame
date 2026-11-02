@@ -12,7 +12,8 @@ destruction and arrival naturally release them; there is no second persistent re
 Directly controlled units reserve their current location, not an old strategic destination.
 The search is deterministic in command order, bounded to a nearby area, and limits failed
 route queries. A failed search follows existing order handling; no new rejection UI is added.
-This is loose group arrival spacing, not rigid formations or synchronized group travel.
+Ordinary point orders retain loose group arrival spacing. Drawn arrival formations use the shared
+planner described in `UNIT_FORMATIONS.md`; neither mode imposes synchronized group travel.
 
 RTS tanks turn while driving through moderate heading changes, using bounded clear-segment
 look-ahead at waypoint transitions. Slowing near corners/destinations prevents orbiting a
@@ -30,6 +31,7 @@ rally exists). Deployment uses the same circular terrain clearance as actual mov
 A completed paid order still waits and retries if no legal deployment position exists; units
 are not discarded or charged again. Changing a rally affects subsequent output only.
 
-No command format or save-schema change is needed. Destinations already belong to unit state;
+The movement/arrival changes themselves need no command format or save-schema change.
+The subsequent tactical command/queue layer is described in `COMBAT_COMMANDS.md`. Destinations already belong to unit state;
 route look-ahead and planning caches remain transient. Focused coverage lives in
 `UnitMovementTests`, `TankCombatTests` and `TankProductionTests`.

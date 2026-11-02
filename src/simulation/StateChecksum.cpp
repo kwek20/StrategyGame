@@ -95,6 +95,19 @@ std::uint64_t authoritativeStateChecksum(const World& world,
             hash.value(entity->unitControl.driveSpeed);
             hash.value(entity->unitControl.order);
             hash.value(entity->unitControl.orderTarget);
+            const auto hashOrder = [&](const TacticalOrder& order) {
+                hash.value(order.kind); hash.vector(order.destination); hash.value(order.target);
+                hash.value(order.facingDegrees.has_value());
+                if (order.facingDegrees) hash.value(*order.facingDegrees);
+            };
+            hash.value(entity->unitControl.tacticalOrder.has_value());
+            if (entity->unitControl.tacticalOrder) hashOrder(*entity->unitControl.tacticalOrder);
+            hash.value(static_cast<std::uint64_t>(entity->unitControl.orderQueue.size()));
+            for (const auto& order : entity->unitControl.orderQueue) hashOrder(order);
+            hash.vector(entity->unitControl.engagementAnchor);
+            hash.value(entity->unitControl.tacticalEngaged);
+            hash.value(entity->unitControl.combatStance);
+            hash.value(entity->unitControl.returningToAnchor);
             hash.value(static_cast<std::uint64_t>(entity->unitControl.constructionQueue.size()));
             for (auto target : entity->unitControl.constructionQueue)
                 hash.value(target);

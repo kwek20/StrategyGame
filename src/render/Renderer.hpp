@@ -38,6 +38,7 @@
 #include <vector>
 
 namespace strategy {
+struct FormationSlot;
 
 class RtsCamera;
 class UiRenderer;
@@ -48,6 +49,7 @@ class DefinitionRegistry;
 class ParticleSystem;
 struct ParticleEmitterDesc;
 struct EntityHudModel;
+struct OrderMarker;
 struct ResourceLayout;
 
 class Renderer final {
@@ -143,10 +145,8 @@ class Renderer final {
     void showWeaponFire(EntityId actor,glm::vec3 origin,glm::vec3 destination);
     void drawWeaponReticle(bool ready,float reload) const;
     void clearParticles();
-    void drawPowerConnections(const World& world,
-                              const CameraView& camera,
-                              PlayerId owner,
-                              bool diagnostics = false) const;
+    void drawPowerPriorityMarkers(const World& world, const CameraView& camera, PlayerId owner) const;
+    void drawUnitFormationPreview(const std::vector<FormationSlot>& slots, const CameraView& camera) const;
     void drawPowerRanges(const World& world, const CameraView& camera, PlayerId owner) const;
     void drawPowerPlacementConnection(const CameraView& camera,
                                       const Entity& placementPreview,
@@ -175,11 +175,7 @@ class Renderer final {
                                                                const World& world,
                                                                const CameraView& camera,
                                                                PlayerId owner) const;
-    void drawOrderMarkers(const World& world,
-                          EntityId selected,
-                          const std::vector<EntityId>& selection,
-                          const CameraView& camera,
-                          PlayerId owner) const;
+    void drawOrderMarkers(const std::vector<OrderMarker>& markers, const CameraView& camera) const;
     [[nodiscard]] glm::vec3 screenToTerrain(float pixelX,
                                             float pixelY,
                                             const CameraView& camera,
@@ -403,7 +399,8 @@ class Renderer final {
                           bool powerOverlayVisible,
                           const TerrainFoundation* plane) const;
     void flushModelCommands(const CameraView& camera) const;
-    void drawPowerCables(const World& world, const CameraView& camera, const Player* player) const;
+    void drawPowerCables(const World& world, const CameraView& camera, const Player* player,
+                         bool powerOverlayVisible) const;
     void bindTerrainTextures() const;
     void ensureTerrainChunks();
     void drawIcon(const std::string& id,
