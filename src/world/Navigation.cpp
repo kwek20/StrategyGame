@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <deque>
 #include <glm/common.hpp>
@@ -71,6 +72,13 @@ void Navigation::refreshTerrainHeights(const Terrain& terrain, const TerrainFoun
                     terrainMovementCosts_[indexOf(x, z)][static_cast<std::size_t>(domain)] =
                         terrainTravelCost(terrain, p, domain);
         }
+    minimumMovementCosts_.fill(std::numeric_limits<float>::max());
+    for (const auto& costs : terrainMovementCosts_)
+        for (std::size_t domain = 0; domain < costs.size(); ++domain)
+            if (costs[domain] > 0.0F)
+                minimumMovementCosts_[domain] = std::min(minimumMovementCosts_[domain], costs[domain]);
+    for (float& cost : minimumMovementCosts_)
+        if (!std::isfinite(cost)) cost = 0.0F;
 }
 
 void Navigation::rebuildTerrain(const Terrain& terrain, std::uint32_t mapChunksPerSide,
@@ -101,6 +109,13 @@ void Navigation::rebuildTerrain(const Terrain& terrain, std::uint32_t mapChunksP
             }
         }
     }
+    minimumMovementCosts_.fill(std::numeric_limits<float>::max());
+    for (const auto& costs : terrainMovementCosts_)
+        for (std::size_t domain = 0; domain < costs.size(); ++domain)
+            if (costs[domain] > 0.0F)
+                minimumMovementCosts_[domain] = std::min(minimumMovementCosts_[domain], costs[domain]);
+    for (float& cost : minimumMovementCosts_)
+        if (!std::isfinite(cost)) cost = 0.0F;
     obstacleShapes_.clear();
     occupancyByProfile_.clear();
     terrainEdgesByProfile_.clear();
@@ -251,12 +266,165 @@ float Navigation::movementCost(std::size_t index, MovementDomainMask domains) co
     return result == std::numeric_limits<float>::max() ? 0.0F : result;
 }
 
+std::vector<glm::vec3> Navigation::findDirectPath(
+    const Terrain& terrain, float radius, NavigationProfile profile,
+    int source, int target, const std::vector<std::uint8_t>& passable,
+    std::uint64_t expansionLimit) {
+    const auto started = std::chrono::steady_clock::now();
+    ++diagnostics_.directSearches;
+    const auto lowerBound = [&] {
+        float result = std::numeric_limits<float>::max();
+        for (const MovementDomain domain : movementDomains)
+            if (hasMovementDomain(profile.domains, domain))
+                result = std::min(result, minimumMovementCosts_[static_cast<std::size_t>(domain)]);
+        return std::isfinite(result) ? result : 0.0F;
+    }();
+    const auto heuristic = [&](int node) {
+        const int dx = std::abs(node % side_ - target % side_);
+        const int dz = std::abs(node / side_ - target / side_);
+        const int diagonal = std::min(dx, dz);
+        return lowerBound * (static_cast<float>(diagonal) * 1.4142F +
+                             static_cast<float>(std::max(dx, dz) - diagonal));
+    };
+    const auto edgeCost = [&](int from, int to, bool diagonal) {
+        const float rise = terrain.v2Landscape()
+            ? 0.0F
+            : std::abs(heights_[from] - heights_[to]) * Terrain::gameplaySlopeFactor;
+        const float traversal = (movementCost(from, profile.domains) +
+                                 movementCost(to, profile.domains)) * 0.5F;
+        return (diagonal ? 1.4142F : 1.0F) * traversal + rise * 0.15F;
+    };
+    struct Open { float estimate; float cost; int node; bool operator<(const Open& other) const {
+        if (estimate != other.estimate) return estimate > other.estimate;
+        if (cost != other.cost) return cost > other.cost;
+        return node > other.node;
+    }};
+    const auto size = static_cast<std::size_t>(side_ * side_);
+    std::priority_queue<Open> open;
+    std::vector<float> costs(size, std::numeric_limits<float>::max());
+    std::vector<int> previous(size, -1);
+    costs[source] = 0.0F;
+    open.push({heuristic(source), 0.0F, source});
+    std::uint64_t expandedNodes = 0;
+    while (!open.empty() && expandedNodes < expansionLimit) {
+        const Open item = open.top(); open.pop();
+        if (item.cost != costs[item.node]) continue;
+        ++expandedNodes;
+        ++diagnostics_.directExpandedNodes;
+        if (item.node == target) break;
+        const int x = item.node % side_, z = item.node / side_;
+        for (const auto& direction : directions) {
+            const int nx = x + direction[0], nz = z + direction[1];
+            if (nx < 0 || nz < 0 || nx >= side_ || nz >= side_) continue;
+            const int next = indexOf(nx, nz);
+            if (!passable[next] || !canStep(terrain, x, z, nx, nz, radius, profile)) continue;
+            if (direction[0] && direction[1] &&
+                (!passable[indexOf(x + direction[0], z)] ||
+                 !passable[indexOf(x, z + direction[1])])) continue;
+            const float candidate = item.cost + edgeCost(item.node, next, direction[0] && direction[1]);
+            if (candidate < costs[next]) {
+                costs[next] = candidate;
+                previous[next] = item.node;
+                open.push({candidate + heuristic(next), candidate, next});
+            }
+        }
+    }
+    if (!std::isfinite(costs[target])) {
+        diagnostics_.lastDirectMilliseconds = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - started).count();
+        return {};
+    }
+    std::vector<int> reversed;
+    for (int node = target; node != source; node = previous[node]) {
+        if (node < 0) return {};
+        reversed.push_back(node);
+    }
+    std::vector<glm::vec3> path;
+    path.reserve(reversed.size() + 1);
+    for (auto it = reversed.rbegin(); it != reversed.rend(); ++it)
+        path.push_back(positionOf(*it % side_, *it / side_));
+    if (path.empty()) {
+        diagnostics_.lastDirectMilliseconds = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - started).count();
+        return {positionOf(source % side_, source / side_)};
+    }
+    diagnostics_.lastDirectMilliseconds = std::chrono::duration<float, std::milli>(
+        std::chrono::steady_clock::now() - started).count();
+    return path;
+}
+
+std::vector<glm::vec3> Navigation::findNearestReachablePath(
+    const Terrain& terrain, glm::vec3 start, glm::vec3 destination,
+    float radius, NavigationProfile profile, int source,
+    const std::vector<std::uint8_t>& passable) {
+    const auto started = std::chrono::steady_clock::now();
+    ++diagnostics_.nearestFallbackSearches;
+    struct Candidate { int node; float distanceSquared; float towardStart; };
+    std::vector<Candidate> candidates;
+    const int targetX = gridCoordinate(destination.x), targetZ = gridCoordinate(destination.z);
+    constexpr int candidateRadius = 16;
+    for (int dz = -candidateRadius; dz <= candidateRadius; ++dz)
+        for (int dx = -candidateRadius; dx <= candidateRadius; ++dx) {
+            const int x = targetX + dx, z = targetZ + dz;
+            if (x < 0 || z < 0 || x >= side_ || z >= side_) continue;
+            const int node = indexOf(x, z);
+            if (!passable[node]) continue;
+            const auto position = positionOf(x, z);
+            const glm::vec2 offset{position.x - destination.x, position.z - destination.z};
+            const glm::vec2 towardStart{start.x - destination.x, start.z - destination.z};
+            candidates.push_back({node, glm::dot(offset, offset), -glm::dot(offset, towardStart)});
+        }
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.distanceSquared != b.distanceSquared) return a.distanceSquared < b.distanceSquared;
+        if (a.towardStart != b.towardStart) return a.towardStart < b.towardStart;
+        return a.node < b.node;
+    });
+    const auto expandedBefore = diagnostics_.directExpandedNodes;
+    std::vector<glm::vec3> path;
+    constexpr std::uint64_t totalExpansionLimit = 2048;
+    constexpr std::uint64_t perCandidateLimit = 256;
+    for (const auto& candidate : candidates) {
+        if (diagnostics_.directExpandedNodes - expandedBefore >= totalExpansionLimit) break;
+        path = findDirectPath(terrain, radius, profile, source, candidate.node, passable,
+            std::min(perCandidateLimit, totalExpansionLimit - (diagnostics_.directExpandedNodes - expandedBefore)));
+        if (!path.empty()) break;
+    }
+    diagnostics_.nearestFallbackExpandedNodes += diagnostics_.directExpandedNodes - expandedBefore;
+    if (path.empty()) path = {start};
+    if (!path.empty() && !terrain.permitsMovementSegment(
+            {start.x, start.z}, {path.front().x, path.front().z}, radius, profile.domains)) {
+        const auto centre = positionOf(gridCoordinate(start.x), gridCoordinate(start.z));
+        if (!terrain.permitsMovementSegment({start.x, start.z}, {centre.x, centre.z}, radius, profile.domains))
+            path.clear();
+        else path.insert(path.begin(), centre);
+    }
+    diagnostics_.lastNearestFallbackMilliseconds = std::chrono::duration<float, std::milli>(
+        std::chrono::steady_clock::now() - started).count();
+    return path;
+}
+
 std::vector<glm::vec3> Navigation::findPath(
     const Terrain& terrain, const World& world, glm::vec3 start, glm::vec3 destination, float radius, EntityId ignored,
     NavigationProfile profile) {
     const int target = indexOf(gridCoordinate(destination.x), gridCoordinate(destination.z));
     const auto& cached = occupancy(terrain, world, radius, profile);
     const int source = indexOf(gridCoordinate(start.x), gridCoordinate(start.z));
+    std::vector<std::uint8_t> passable = cached;
+    if (profile.avoidMobileUnits && !profile.ignoresEntityObstacles)
+        for (const auto& other : world.entities()) {
+            if (other.id == ignored || other.flight || !other.unitControl) continue;
+            const auto shape = spatialShape(definitions_, other);
+            const auto bounds = axisAlignedHalfExtents(expanded(shape, radius + .2F));
+            const int minX = gridCoordinate(shape.center.x - bounds.x), maxX = gridCoordinate(shape.center.x + bounds.x);
+            const int minZ = gridCoordinate(shape.center.y - bounds.y), maxZ = gridCoordinate(shape.center.y + bounds.y);
+            for (int z = minZ; z <= maxZ; ++z)
+                for (int x = minX; x <= maxX; ++x) {
+                    const auto p = positionOf(x, z);
+                    if (overlaps(SpatialShape{FootprintShape::circle, {p.x, p.z}, radius + .2F}, shape))
+                        passable[indexOf(x, z)] = 0;
+                }
+        }
+    passable[source] = 1;
     const SpatialShape actorAtDestination{FootprintShape::circle,
                                           {destination.x, destination.z}, radius,
                                           glm::vec2{radius}, 0.0F};
@@ -266,9 +434,10 @@ std::vector<glm::vec3> Navigation::findPath(
                                          {destination.x, destination.z}, radius, profile.domains) &&
         (profile.ignoresEntityObstacles ||
          !overlapsObject(world, definitions_, actorAtDestination, ignored));
-    auto direct = pathFromGoals(terrain, world, start, {target}, {destination.x, destination.z}, radius,
-                                ignored, static_cast<std::uint64_t>(target), profile);
-    if (!direct.empty() && cached[target] != 0) {
+    std::vector<glm::vec3> direct;
+    if (passable[target])
+        direct = findDirectPath(terrain, radius, profile, source, target, passable, 4096);
+    if (!direct.empty()) {
         const auto last = direct.back();
         if (preciseDestinationValid && terrain.permitsMovementSegment(
                 {last.x, last.z}, {destination.x, destination.z}, radius, profile.domains))
@@ -276,61 +445,7 @@ std::vector<glm::vec3> Navigation::findPath(
         return direct;
     }
 
-    std::vector<std::uint8_t> passable = cached;
-    passable[source] = 1;
-
-    // An order may point into water, a cliff, a building, outside the map, or a
-    // disconnected region. Search the actor's connected component and choose the
-    // reachable cell closest to the requested world-space point. Stable index
-    // tie-breaking keeps this authoritative choice deterministic.
-    std::vector<std::uint8_t> visited(passable.size(), 0);
-    std::deque<int> open;
-    open.push_back(source);
-    visited[source] = 1;
-    int resolved = source;
-    auto distanceSquared = [&](int index) {
-        const glm::vec3 position = positionOf(index % side_, index / side_);
-        const glm::vec2 offset{position.x - destination.x, position.z - destination.z};
-        return glm::dot(offset, offset);
-    };
-    float bestDistance = distanceSquared(source);
-    while (!open.empty()) {
-        const int current = open.front();
-        open.pop_front();
-        const float candidateDistance = distanceSquared(current);
-        if (candidateDistance < bestDistance ||
-            (candidateDistance == bestDistance && current < resolved)) {
-            resolved = current;
-            bestDistance = candidateDistance;
-        }
-        const int x = current % side_, z = current / side_;
-        for (const auto& direction : directions) {
-            const int nx = x + direction[0], nz = z + direction[1];
-            if (nx < 0 || nz < 0 || nx >= side_ || nz >= side_ ||
-                !canStep(terrain, x, z, nx, nz, radius, profile))
-                continue;
-            const int next = indexOf(nx, nz);
-            if (visited[next] || !passable[next]) continue;
-            if (direction[0] && direction[1] &&
-                (!passable[indexOf(x + direction[0], z)] ||
-                 !passable[indexOf(x, z + direction[1])]))
-                continue;
-            visited[next] = 1;
-            open.push_back(next);
-        }
-    }
-
-    if (resolved == source) return {start};
-    std::uint64_t goalKey = static_cast<std::uint64_t>(target);
-    mix(goalKey, static_cast<std::uint64_t>(resolved));
-    auto result = pathFromGoals(terrain, world, start, {resolved}, {destination.x, destination.z}, radius,
-                                ignored, goalKey, profile);
-    if (!result.empty() && resolved == target && preciseDestinationValid) {
-        const auto last = result.back();
-        if (terrain.permitsMovementSegment(
-                {last.x, last.z}, {destination.x, destination.z}, radius, profile.domains))
-            result.push_back(destination);
-    }
+    auto result = findNearestReachablePath(terrain, start, destination, radius, profile, source, passable);
     return result;
 }
 
@@ -395,6 +510,11 @@ std::vector<glm::vec3> Navigation::pathFromGoals(
     const Terrain& terrain, const World& world, glm::vec3 start, const std::vector<int>& goals,
     glm::vec2 preferredGoal, float radius, EntityId ignored, std::uint64_t goalKey,
     NavigationProfile profile) {
+    const auto started = std::chrono::steady_clock::now();
+    const auto recordTime = [&] {
+        diagnostics_.lastFallbackMilliseconds = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - started).count();
+    };
     (void)ignored;
     const auto& cached = occupancy(terrain, world, radius, profile);
     std::vector<std::uint8_t> passable = cached;
@@ -427,6 +547,7 @@ std::vector<glm::vec3> Navigation::pathFromGoals(
     auto& fields = profile.avoidMobileUnits ? trafficFlow : flowFields_;
     auto flow = fields.find(goalKey);
     if (flow == fields.end()) {
+        ++diagnostics_.fallbackFieldBuilds;
         if (fields.size() >= 64) fields.clear();
         struct Open { float cost; int node; bool operator<(const Open& other) const {
             return cost == other.cost ? node > other.node : cost > other.cost; } };
@@ -444,6 +565,7 @@ std::vector<glm::vec3> Navigation::pathFromGoals(
         while (!open.empty()) {
             const Open item = open.top(); open.pop();
             if (item.cost != costs[item.node]) continue;
+            ++diagnostics_.fallbackExpandedNodes;
             const int x = item.node % side_, z = item.node / side_;
             for (const auto& direction : directions) {
                 const int nx = x + direction[0], nz = z + direction[1];
@@ -458,10 +580,15 @@ std::vector<glm::vec3> Navigation::pathFromGoals(
             }
         }
         flow = fields.emplace(goalKey, std::move(costs)).first;
+    } else ++diagnostics_.fallbackCacheHits;
+    if (!std::isfinite(flow->second[source])) {
+        recordTime();
+        return {};
     }
-    if (!std::isfinite(flow->second[source])) return {};
-    if (std::find(goals.begin(), goals.end(), source) != goals.end())
+    if (std::find(goals.begin(), goals.end(), source) != goals.end()) {
+        recordTime();
         return {positionOf(sx, sz)};
+    }
     std::vector<glm::vec3> path;
     int current = source;
     for (int step = 0; step < side_ * side_; ++step) {
@@ -487,7 +614,10 @@ std::vector<glm::vec3> Navigation::pathFromGoals(
                 bestCost = flow->second[candidate]; best = candidate;
             }
         }
-        if (best == current) return {};
+        if (best == current) {
+            recordTime();
+            return {};
+        }
         current = best;
         path.push_back(positionOf(current % side_, current / side_));
     }
@@ -496,9 +626,10 @@ std::vector<glm::vec3> Navigation::pathFromGoals(
         const auto centre = positionOf(sx, sz);
         if (!terrain.permitsMovementSegment(
                 {start.x, start.z}, {centre.x, centre.z}, radius, profile.domains))
-            return {};
+            { recordTime(); return {}; }
         path.insert(path.begin(), centre);
     }
+    recordTime();
     return path;
 }
 } // namespace strategy

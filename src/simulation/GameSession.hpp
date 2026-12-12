@@ -82,6 +82,9 @@ class GameSession final {
     [[nodiscard]] const VegetationField& vegetation() const { return vegetation_; }
     [[nodiscard]] const ResourceLayout& resourceLayout() const { return resourceLayout_; }
     [[nodiscard]] const Terrain& terrain() const { return terrain_; }
+    [[nodiscard]] const Navigation::PathDiagnostics& navigationDiagnostics() const {
+        return navigation_.diagnostics();
+    }
     [[nodiscard]] const PlayerRegistry& players() const {
         return players_;
     }
@@ -156,7 +159,7 @@ class GameSession final {
                    std::optional<std::vector<glm::vec3>> preparedPath = std::nullopt);
     void updateAttack(Entity& entity, std::vector<EntityId>& destroyed);
     void fireWeapon(Entity& entity, Entity* target, std::vector<EntityId>& destroyed);
-    void seekFiringPosition(Entity& entity, const Entity& target, float range);
+    bool seekFiringPosition(Entity& entity, const Entity& target, float range);
     void apply(const PlayerCommand& command);
     void orderConstruction(Entity& builder, Entity& building, bool queued);
     void beginRecharge(Entity& entity);

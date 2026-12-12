@@ -203,6 +203,7 @@ struct EntityTransientState {
     EntityId navigationGoalEntity{0};
     float navigationInteractionRange{0.0F};
     bool firingLineBlocked{false};
+    EntityId rejectedAutomaticTarget{0};
     bool directFirePressed{false}; // Consumed within the same simulation tick as the input command.
     // Rebuilt power diagnostics. These are presentation caches, not authoritative state.
     EntityId powerParent{0};

@@ -17,6 +17,7 @@
 
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <iomanip>
@@ -798,16 +799,27 @@ void PlayState::appendUnitCommandActions(EntityHudModel& hud, const std::vector<
                             (std::string_view{id} == "move_order" && targetingOrder_ == TacticalOrderKind::move);
             hud.actions.push_back(std::move(action));
         }
-        for (const auto style : {FormationStyle::loose,FormationStyle::line,FormationStyle::spread}) {
-            const auto name=style==FormationStyle::loose ? "loose" : style==FormationStyle::line ? "line" : "spread";
-            HudActionModel action;
-            action.id=std::string{"formation."}+name;
-            action.name=Text::get(action.id);
-            action.description=Text::get("formation.drag_hint");
-            action.icon=std::string{"formation_"}+name;
-            action.active=formationStyle_==style;
-            hud.actions.push_back(std::move(action));
-        }
+        const char* spacingName = formationSpacing_ == FormationSpacing::tight ? "tight"
+                                : formationSpacing_ == FormationSpacing::wide ? "wide" : "standard";
+        HudActionModel spacing;
+        spacing.id = "formation.spacing";
+        spacing.name = Text::format("formation.spacing.button", {Text::get(std::string{"formation.spacing."} + spacingName)});
+        spacing.description = Text::get("formation.spacing.description") + "\n" + Text::get("formation.drag_hint");
+        spacing.icon = formationSpacing_ == FormationSpacing::tight ? "formation_line"
+                     : formationSpacing_ == FormationSpacing::wide ? "formation_spread" : "formation_loose";
+        spacing.active = true;
+        hud.actions.push_back(std::move(spacing));
+
+        const char* layoutName = formationLayout_ == FormationLayout::line ? "line"
+                               : formationLayout_ == FormationLayout::v ? "v" : "box";
+        HudActionModel layout;
+        layout.id = "formation.layout";
+        layout.name = Text::format("formation.layout.button", {Text::get(std::string{"formation.layout."} + layoutName)});
+        layout.description = Text::get("formation.layout.description") + "\n" + Text::get("formation.drag_hint");
+        layout.icon = formationLayout_ == FormationLayout::line ? "formation_line"
+                    : formationLayout_ == FormationLayout::v ? "formation_spread" : "formation_loose";
+        layout.active = true;
+        hud.actions.push_back(std::move(layout));
         appendCombatStanceActions(hud, targets);
         if (targetingOrder_) hud.footer = Text::get("orders.target_hint");
     }
@@ -1051,8 +1063,16 @@ bool PlayState::handleGameplayHudAction(const std::string& action) {
         handleSelectionShortcut(id);
         return true;
     }
-    if (id.starts_with("formation.")) {
-        formationStyle_=id=="formation.line" ? FormationStyle::line : id=="formation.spread" ? FormationStyle::spread : FormationStyle::loose;
+    if (id == "formation.spacing") {
+        formationSpacing_ = formationSpacing_ == FormationSpacing::tight ? FormationSpacing::standard
+                          : formationSpacing_ == FormationSpacing::standard ? FormationSpacing::wide
+                                                                            : FormationSpacing::tight;
+        return true;
+    }
+    if (id == "formation.layout") {
+        formationLayout_ = formationLayout_ == FormationLayout::line ? FormationLayout::box
+                         : formationLayout_ == FormationLayout::box ? FormationLayout::v
+                                                                    : FormationLayout::line;
         return true;
     }
     if (selected->archetype.value == "construction_drone" && !id.starts_with("delivery-output:")) {
@@ -1257,6 +1277,7 @@ void PlayState::handleEvent(const SDL_Event& event) {
     input_.observe(event);
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
         mousePanning_ = orbiting_ = draggingSelection_ = false;
+        rightClickOrbitPending_ = rightClickOrbiting_ = false;
         orderPointerDown_=false; formationDrag_.reset(); pendingFormationDrag_.reset(); formationPreview_.clear();
         manualFirePressed_=false;
     }
@@ -1380,6 +1401,7 @@ void PlayState::handleEvent(const SDL_Event& event) {
     if (pressed("possess")) {
         formationDrag_.reset(); pendingFormationDrag_.reset(); pendingFormation_.reset();
         formationPreview_.clear(); orderPointerDown_=false;
+        rightClickOrbitPending_=rightClickOrbiting_=false;
         if (possessedEntity_ != 0) {
             session_.submit(
                 {localPlayer_, nextCommandSequence_++, ReleaseUnitCommand{possessedEntity_}});
@@ -1407,6 +1429,10 @@ void PlayState::handleEvent(const SDL_Event& event) {
     if (pressed("pause") || pressed("cancel_placement")) {
         if (formationDrag_ || pendingFormationDrag_) {
             formationDrag_.reset(); pendingFormationDrag_.reset(); formationPreview_.clear();
+            orderPointerDown_=false; rightClickOrbitPending_=rightClickOrbiting_=false; return;
+        }
+        if (rightClickOrbitPending_ || rightClickOrbiting_) {
+            rightClickOrbitPending_=rightClickOrbiting_=false; orbiting_=false;
             orderPointerDown_=false; return;
         }
         if (targetingOrder_) { targetingOrder_.reset(); return; }
@@ -1450,6 +1476,10 @@ void PlayState::handleEvent(const SDL_Event& event) {
         if (formationDrag_ && released("order") && context_.renderer->pointerOverUi()) {
             formationDrag_.reset(); formationPreview_.clear(); orderPointerDown_=false;
             return; // Releasing over a panel cancels; do not leave a stuck drag behind the HUD.
+        }
+        if (rightClickOrbitPending_ && released("order") && context_.renderer->pointerOverUi()) {
+            rightClickOrbitPending_=false; orderPointerDown_=false;
+            return;
         }
         if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
              event.type == SDL_EVENT_MOUSE_WHEEL) &&
@@ -1549,8 +1579,10 @@ void PlayState::handleEvent(const SDL_Event& event) {
                     targetingOrder_ == TacticalOrderKind::attackMove ? TacticalOrderKind::attackMove : TacticalOrderKind::move);
             });
             if (!units.empty() && units.size()<=maximumFormationUnits)
-                formationDrag_=FormationDrag{eventPoint,eventPoint,std::move(units),formationStyle_,
+                formationDrag_=FormationDrag{eventPoint,eventPoint,std::move(units),formationSpacing_,formationLayout_,
                     config_.keybinds.held("queue_order",input_),targetingOrder_==TacticalOrderKind::attackMove};
+            else if (units.empty() && viewMode_==ViewMode::strategy && !targetingOrder_)
+                rightClickOrbitPending_=true;
         }
         return;
     }
@@ -1560,7 +1592,12 @@ void PlayState::handleEvent(const SDL_Event& event) {
         return;
     }
     if (mouseEvent && released("order")) {
+        if (rightClickOrbiting_) {
+            rightClickOrbiting_=false; orbiting_=false; orderPointerDown_=false;
+            return;
+        }
         if (!orderPointerDown_) return;
+        rightClickOrbitPending_=false;
         orderPointerDown_=false;
         if (formationDrag_ && glm::length(eventPoint-formationDrag_->start)>=6) {
             formationDrag_->end=eventPoint;
@@ -1584,6 +1621,16 @@ void PlayState::handleEvent(const SDL_Event& event) {
     if (event.type==SDL_EVENT_MOUSE_MOTION && formationDrag_) {
         formationDrag_->end={event.motion.x,event.motion.y};
         rightDragDistance_=glm::length(formationDrag_->end-formationDrag_->start);
+        return;
+    }
+    if (event.type==SDL_EVENT_MOUSE_MOTION && rightClickOrbitPending_ && orderPointerDown_) {
+        rightDragDistance_+=std::abs(event.motion.xrel)+std::abs(event.motion.yrel);
+        if (rightDragDistance_>=6) {
+            rightClickOrbitPending_=false;
+            rightClickOrbiting_=true;
+            orbiting_=true;
+            camera_.orbit(event.motion.xrel,event.motion.yrel);
+        }
         return;
     }
     if (event.type==SDL_EVENT_MOUSE_MOTION && (orderPointerDown_ ||
@@ -1688,6 +1735,7 @@ void PlayState::update(float deltaSeconds) {
         input_.clear();
     manualFirePressed_=false;
         orbiting_ = mousePanning_ = false;
+        rightClickOrbitPending_ = rightClickOrbiting_ = false;
     }
     const bool direct = viewMode_ == ViewMode::unitControl;
     forward_ = config_.keybinds.held(direct ? controlledAction("forward") : "forward", input_);
@@ -2138,7 +2186,11 @@ void PlayState::render(Renderer& renderer) const {
             drag.worldStart=glm::vec2{start.x,start.z};
         }
         const auto end=renderer.screenToTerrain(drag.end.x,drag.end.y,view);
-        return {drag.units.front(),drag.units,*drag.worldStart,{end.x,end.z},drag.style,drag.queued,drag.attackMove};
+        const glm::vec2 direction=glm::vec2{end.x,end.z}-*drag.worldStart;
+        const float facingDegrees = glm::length(direction) > .001F
+            ? glm::degrees(std::atan2(direction.x, direction.y)) : 0.F;
+        return {drag.units.front(),drag.units,*drag.worldStart,facingDegrees,
+                drag.spacing,drag.layout,drag.queued,drag.attackMove};
     };
     if (pendingFormationDrag_) {
         pendingFormation_=formationCommand(*pendingFormationDrag_);
@@ -2146,21 +2198,28 @@ void PlayState::render(Renderer& renderer) const {
     }
     if (formationDrag_ && glm::length(formationDrag_->end-formationDrag_->start)>=6) {
         const auto command=formationCommand(*formationDrag_);
-        if (!formationDrag_->plannedEnd || glm::length(command.frontEnd-*formationDrag_->plannedEnd)>.15F ||
+        if (!formationDrag_->plannedFacingDegrees ||
+            std::abs(std::remainder(command.facingDegrees-*formationDrag_->plannedFacingDegrees,360.F))>.5F ||
             session_.tick()-formationDrag_->plannedTick>=6 || formationDrag_->terrainRevision!=session_.terrain().placementRevision()) {
             formationPreview_=planUnitFormation(session_.world(),session_.terrain(),context_.definitions,session_.mapChunksPerSide(),
-                localPlayer_,command.units,command.frontStart,command.frontEnd,command.style,command.attackMove);
-            formationDrag_->plannedEnd=command.frontEnd;
+                localPlayer_,command.units,command.center,command.facingDegrees,command.spacing,command.layout,command.attackMove);
+            formationDrag_->plannedFacingDegrees=command.facingDegrees;
             formationDrag_->plannedTick=session_.tick();
             formationDrag_->terrainRevision=session_.terrain().placementRevision();
         }
     }
     if (pendingMoveScreen_) {
+        const auto pickStarted = std::chrono::steady_clock::now();
         pendingOrderTarget_ = renderer.pickEntity(
             pendingMoveScreen_->x, pendingMoveScreen_->y, session_.world(), view,
             visibilityPlayer, true);
+        lastMovePickMilliseconds_ = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - pickStarted).count();
+        const auto terrainPickStarted = std::chrono::steady_clock::now();
         pendingMoveDestination_ =
             renderer.screenToTerrain(pendingMoveScreen_->x, pendingMoveScreen_->y, view);
+        lastMoveTerrainPickMilliseconds_ = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - terrainPickStarted).count();
         pendingMoveScreen_.reset();
     }
     if (pendingConstructionScreen_ && pendingConstructionIntent_) {
@@ -2428,7 +2487,20 @@ void PlayState::render(Renderer& renderer) const {
     if (detailedDebug_ && !paused_)
         renderer.drawDetailedDebugHud(view,
             session_.world().findEntity(possessedEntity_ ? possessedEntity_ : selectedEntity_),
-            visibilityPlayer, session_.terrainSeed(), session_.tick(), session_.world().size());
+            visibilityPlayer, session_.terrainSeed(), session_.tick(), session_.world().size(), [&] {
+                const auto& stats = session_.navigationDiagnostics();
+                std::ostringstream value;
+                value << "A* " << stats.directSearches << "/" << stats.directExpandedNodes
+                      << " nodes; nearest fallback " << stats.nearestFallbackSearches << "/"
+                      << stats.nearestFallbackExpandedNodes << " nodes; flow fields "
+                      << stats.fallbackFieldBuilds << "/"
+                      << stats.fallbackExpandedNodes << " nodes; cache hits " << stats.fallbackCacheHits
+                      << "; last route " << stats.lastDirectMilliseconds << "/"
+                      << stats.lastNearestFallbackMilliseconds << "/"
+                      << stats.lastFallbackMilliseconds << " ms; click pick "
+                      << lastMovePickMilliseconds_ << "/" << lastMoveTerrainPickMilliseconds_ << " ms";
+                return value.str();
+            }());
     if (terrainDebug_ && !paused_) {
         const glm::vec3 cursor = renderer.screenToTerrain(pointerScreen_.x, pointerScreen_.y, view);
         renderer.drawTerrainDebugHud(cursor, session_.resourceLayout());

@@ -159,7 +159,8 @@ class Renderer final {
                               const Player* player,
                               std::uint32_t seed,
                               std::uint64_t tick,
-                              std::size_t entityCount) const;
+                              std::size_t entityCount,
+                              const std::string& navigationDiagnostics) const;
     void drawVisionRanges(const CameraView& camera, const Entity* entity) const;
     void drawResourceFieldDebug(const ResourceLayout& layout, const CameraView& camera) const;
     void drawTerrainDebugHud(glm::vec3 worldPosition, const ResourceLayout& resources) const;

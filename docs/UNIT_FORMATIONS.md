@@ -2,18 +2,19 @@
 
 ## Player interaction
 
-Right-click retains contextual movement/attack/work/rally behaviour. A right-drag of at least six
-screen pixels, with friendly movable units selected, instead draws the formation's front edge.
-Drag length sets frontage; facing is perpendicular to the edge. Reversing the drag reverses facing.
-The first terrain anchor stays fixed if the camera moves. Release commits; Shift at release queues.
+Right-click retains contextual movement/attack/work/rally behaviour. With friendly movable units
+selected, press and hold right-click on the desired arrival point, then drag toward the direction
+the units should face. The preview arrow follows that direction; drag length also sets formation
+frontage. The arrival point stays fixed if the camera moves. Release commits; Shift at release queues.
 Escape, a left-click during the gesture, focus loss, Stop or possession cancels the preview.
 Building placement is a separate context: right-click still rotates a building by 45 degrees.
 Dragging on the minimap remains a normal click/drag distinction and does not draw a formation.
 
-The command panel offers Loose, Line and Spread. Loose is the default, Line uses somewhat closer
-ranks, and Spread increases rank/unit spacing. Dragged width determines how many columns fit;
-remaining units form centered rear ranks. Passing lanes are retained between parked ground units.
-Single-unit drags set a destination at the frontage midpoint and the same perpendicular facing.
+The command panel has two independent cycling controls. **Spacing** cycles Tight, Standard and Wide;
+these preserve the former Line, Loose and Spread spacing distances. **Layout** cycles Line, Box and V.
+The click point is the formation center, and drag direction sets arrival facing. Layout and spacing
+determine every slot, so drag length does not change formation size. Passing lanes are retained
+between parked ground units. Single-unit drags set that destination and facing.
 This is an arrival arrangement, not a rigid marching formation: units keep independent movement
 speeds, route through gaps separately, engage independently during attack-move, and face the chosen
 heading on arrival. Tanks align both hull and turret before the next queued order begins.
@@ -32,30 +33,36 @@ combat acquisition; ordinary collision/pathfinding still validates movement at e
 ## Camera bindings
 
 - Standard camera movement remains WASD; middle-drag pans without also rotating.
+- Right-drag rotates the camera when no movable friendly unit is selected. A short right-click still
+  issues the normal contextual command, including producer rallies.
 - Left/right arrows rotate camera yaw; up/down arrows adjust pitch, with the existing pitch limits.
 - Direct-control mouse aim and building rotation are unchanged.
 - The grid preset uses numpad 8/2/4/6 for camera movement, freeing arrows for rotation and letters
   for command-panel slots. Middle-drag is available on keyboards without a numpad.
-- Optional mouse orbit is unbound by default. Keybind conflict detection rejects assigning
-  right-drag camera control over contextual orders. Existing unrelated custom bindings are retained.
+- The optional `camera_orbit` keybind remains available. Right-drag camera rotation and unit
+  directional movement use selection context, so the same mouse gesture does not trigger both.
+  Existing unrelated custom bindings are retained.
 
 ## Implementation
 
 `planUnitFormation` is a read-only deterministic planner shared by preview and command application.
-It sorts stable IDs, assigns front ranks by depth and members within each rank laterally, preventing
-unnecessary within-rank crossing. It prepares a local obstacle list once, validates circular terrain
-clearance and non-overlap, and allows two bounded local adjustment rings. Up to 256 units are
-supported per gesture. No navigation query runs while dragging. Preview replans for meaningful cursor
-movement, terrain edits or periodically when units move; full paths are calculated only at commit.
+Line places every unit in one centered row. Box fills centered rows as a near-square grid. V places
+members in a forward point and mirrored rear ranks (an even unit count starts with a mirrored pair).
+Spacing sets both lateral and rank distance using the largest selected ground-unit radius. Members
+are assigned in stable front-to-back and left-to-right ranks, preventing unnecessary crossing. The
+planner prepares a local obstacle list once, validates terrain clearance and non-overlap, and allows
+two bounded local adjustment rings. Up to 256 units are supported per gesture. No navigation query
+runs while dragging. Preview replans for meaningful cursor movement, terrain edits or periodically
+when units move; full paths are calculated only at commit.
 
-The authoritative group command captures unit IDs, world-space frontage endpoints, style, queue flag
-and movement intent. The simulation filters ownership and direct control again, plans all slots
-before issuing any member's order, and stores the resulting exact destination and optional facing
-in the existing per-unit tactical queue. Ordinary point movement still uses loose arrival search;
+The authoritative group command captures unit IDs, the world-space center and facing, spacing, layout,
+queue flag and movement intent. The simulation filters ownership and direct control again, plans all
+slots before issuing any member's order, and stores the resulting exact destination and optional facing
+in the existing per-unit tactical queue. Ordinary point movement still uses its standard arrival-spacing search;
 formation moves do not subsequently scatter slots through that independent search. Dynamic congestion
 can still trigger query-local route detours; permanent occupancy caches are unchanged.
 
-Formation commands use variant 32 (current wire version 17 also includes combat stances). Save format stays 1; arrival facing is an explicitly
+Formation commands use variant 32 (wire version 18 carries spacing and layout separately). Save format stays 1; arrival facing is an explicitly
 required nullable field in saved tactical requests and participates in authoritative checksums.
 No save migrations or terrain generation revision changes are introduced.
 

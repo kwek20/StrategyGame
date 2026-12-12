@@ -42,6 +42,19 @@ class Navigation final {
         float radius, EntityId ignored, NavigationProfile profile = {});
     [[nodiscard]] int cellsPerSide() const { return side_; }
     [[nodiscard]] float worldExtent() const { return map_.extent(); }
+    struct PathDiagnostics {
+        std::uint64_t directSearches{0};
+        std::uint64_t directExpandedNodes{0};
+        std::uint64_t fallbackFieldBuilds{0};
+        std::uint64_t fallbackExpandedNodes{0};
+        std::uint64_t fallbackCacheHits{0};
+        std::uint64_t nearestFallbackSearches{0};
+        std::uint64_t nearestFallbackExpandedNodes{0};
+        float lastDirectMilliseconds{0.0F};
+        float lastFallbackMilliseconds{0.0F};
+        float lastNearestFallbackMilliseconds{0.0F};
+    };
+    [[nodiscard]] const PathDiagnostics& diagnostics() const { return diagnostics_; }
 
   private:
     MapArea map_;
@@ -59,6 +72,8 @@ class Navigation final {
     std::map<OccupancyKey, std::vector<std::uint8_t>> occupancyByProfile_;
     mutable std::map<OccupancyKey, std::vector<std::uint16_t>> terrainEdgesByProfile_;
     std::unordered_map<std::uint64_t, std::vector<float>> flowFields_;
+    PathDiagnostics diagnostics_{};
+    std::array<float, 3> minimumMovementCosts_{};
     std::map<EntityId, SpatialShape> obstacleShapes_;
     const DefinitionRegistry& definitions_;
     [[nodiscard]] int indexOf(int x, int z) const;
@@ -68,6 +83,14 @@ class Navigation final {
     const std::vector<std::uint8_t>& occupancy(const Terrain& terrain, const World& world, float radius,
                                                NavigationProfile profile);
     [[nodiscard]] float movementCost(std::size_t index, MovementDomainMask domains) const;
+    [[nodiscard]] std::vector<glm::vec3> findDirectPath(
+        const Terrain& terrain, float radius, NavigationProfile profile,
+        int source, int target,
+        const std::vector<std::uint8_t>& passable, std::uint64_t expansionLimit);
+    [[nodiscard]] std::vector<glm::vec3> findNearestReachablePath(
+        const Terrain& terrain, glm::vec3 start, glm::vec3 destination,
+        float radius, NavigationProfile profile, int source,
+        const std::vector<std::uint8_t>& passable);
     [[nodiscard]] std::vector<glm::vec3> pathFromGoals(
         const Terrain& terrain, const World& world, glm::vec3 start, const std::vector<int>& goals,
         glm::vec2 preferredGoal, float radius, EntityId ignored, std::uint64_t goalKey,

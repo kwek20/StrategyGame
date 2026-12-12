@@ -39,7 +39,7 @@ bool readString(std::span<const std::byte>& input, std::string& value) {
 
 std::vector<std::byte> CommandCodec::encode(const PlayerCommand& command) {
     std::vector<std::byte> result;
-    result.push_back(std::byte{17});
+    result.push_back(std::byte{18});
     write(result, command.player);
     write(result, command.sequence);
     result.push_back(static_cast<std::byte>(command.payload.index()));
@@ -51,9 +51,10 @@ std::vector<std::byte> CommandCodec::encode(const PlayerCommand& command) {
         } else if constexpr (std::is_same_v<T, FormationMoveCommand>) {
             write(result,static_cast<std::uint32_t>(payload.units.size()));
             for (auto id:payload.units) write(result,id);
-            write(result,payload.frontStart.x); write(result,payload.frontStart.y);
-            write(result,payload.frontEnd.x); write(result,payload.frontEnd.y);
-            result.push_back(static_cast<std::byte>(payload.style));
+            write(result,payload.center.x); write(result,payload.center.y);
+            write(result,payload.facingDegrees);
+            result.push_back(static_cast<std::byte>(payload.spacing));
+            result.push_back(static_cast<std::byte>(payload.layout));
             result.push_back(payload.queued ? std::byte{1} : std::byte{0});
             result.push_back(payload.attackMove ? std::byte{1} : std::byte{0});
         } else if constexpr (std::is_same_v<T, TacticalOrderCommand>) {
@@ -122,7 +123,7 @@ std::vector<std::byte> CommandCodec::encode(const PlayerCommand& command) {
 }
 
 std::optional<PlayerCommand> CommandCodec::decode(std::span<const std::byte> input) {
-    if (input.empty() || input.front() != std::byte{17})
+    if (input.empty() || input.front() != std::byte{18})
         return std::nullopt;
     input = input.subspan(1);
     PlayerCommand result;
@@ -270,15 +271,17 @@ std::optional<PlayerCommand> CommandCodec::decode(std::span<const std::byte> inp
         if (!read(input,count) || count==0 || count>maximumFormationUnits) return std::nullopt;
         value.units.resize(count);
         for (auto& id:value.units) if (!read(input,id) || id==0) return std::nullopt;
-        if (!read(input,value.frontStart.x) || !read(input,value.frontStart.y) ||
-            !read(input,value.frontEnd.x) || !read(input,value.frontEnd.y) ||
-            !std::isfinite(value.frontStart.x) || !std::isfinite(value.frontStart.y) ||
-            !std::isfinite(value.frontEnd.x) || !std::isfinite(value.frontEnd.y) || input.size()!=3 ||
-            std::to_integer<unsigned>(input[0])>static_cast<unsigned>(FormationStyle::spread) ||
-            std::to_integer<unsigned>(input[1])>1 || std::to_integer<unsigned>(input[2])>1) return std::nullopt;
-        value.style=static_cast<FormationStyle>(input[0]);
-        value.queued=input[1]==std::byte{1}; value.attackMove=input[2]==std::byte{1};
-        input=input.subspan(3); result.payload=std::move(value); break;
+        if (!read(input,value.center.x) || !read(input,value.center.y) ||
+            !read(input,value.facingDegrees) || !std::isfinite(value.center.x) ||
+            !std::isfinite(value.center.y) || !std::isfinite(value.facingDegrees) ||
+            std::abs(value.facingDegrees) > 360.F || input.size()!=4 ||
+            std::to_integer<unsigned>(input[0])>static_cast<unsigned>(FormationSpacing::wide) ||
+            std::to_integer<unsigned>(input[1])>static_cast<unsigned>(FormationLayout::v) ||
+            std::to_integer<unsigned>(input[2])>1 || std::to_integer<unsigned>(input[3])>1) return std::nullopt;
+        value.spacing=static_cast<FormationSpacing>(input[0]);
+        value.layout=static_cast<FormationLayout>(input[1]);
+        value.queued=input[2]==std::byte{1}; value.attackMove=input[3]==std::byte{1};
+        input=input.subspan(4); result.payload=std::move(value); break;
     }
     case 33: {
         if (input.size() != 1 || std::to_integer<unsigned>(input.front()) >

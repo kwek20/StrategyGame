@@ -272,12 +272,12 @@ glm::vec2 turnLimitedMovement(Entity& entity, glm::vec2 desired, float rate, flo
     const float error = turnToward(entity, heading, rate, dt);
     if (rate <= 0)
         return desired;
-    // Curve through modest heading changes; pivot for a sharp reversal. The caller
-    // checks the swept route and can hold translation while the hull clears a corner.
-    if (error > 75.F)
+    // Curve through turns and reverse while the requested heading is behind the hull.
+    // Pivot only for a near-perfect reversal, where forward/reverse steering is ambiguous.
+    if (error > 165.F)
         return {0, 0};
     const float yaw = glm::radians(entity.transform.rotationDegrees.y);
-    const float alignment = std::max(0.F, std::cos(glm::radians(error)));
-    return glm::vec2{std::sin(yaw), std::cos(yaw)} * magnitude * alignment * alignment;
+    const float alignment = std::cos(glm::radians(error));
+    return glm::vec2{std::sin(yaw), std::cos(yaw)} * magnitude * alignment;
 }
 } // namespace strategy

@@ -290,9 +290,11 @@ int strategyTestMain() {
     }
     const glm::vec3 blockedDestination{navigationOrigin.x, 0.0F, navigationOrigin.y};
     const glm::vec3 blockedStart{navigationOrigin.x - 30.0F, 0.0F, navigationOrigin.y};
+    const auto fallbackSearchesBefore = navigation.diagnostics().nearestFallbackSearches;
     const auto nearestReachableRoute = navigation.findPath(navigationTerrain, navigationWorld, blockedStart, blockedDestination,
         strategy::collisionRadius(gameplay, "worker"), 999);
-    valid = valid && !nearestReachableRoute.empty();
+    valid = valid && !nearestReachableRoute.empty() &&
+            navigation.diagnostics().nearestFallbackSearches == fallbackSearchesBefore + 1;
     if (!nearestReachableRoute.empty()) {
         const glm::vec3 endpoint = nearestReachableRoute.back();
         valid = valid && strategy::signedDistance(

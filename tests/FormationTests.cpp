@@ -10,6 +10,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -33,9 +34,10 @@ int strategyTestMain() {
     std::vector<EntityId> ids;
     for (int i = 0; i < 6; ++i)
         ids.push_back(spawn(world, definitions, {-15.F + (i % 3) * 10, -35.F + (i / 3) * 10}));
-    const glm::vec2 start{-15, 15}, end{15, 15};
+    const glm::vec2 center{0, 15};
+    constexpr float facing = 0.F;
     const auto plan = planUnitFormation(
-        world, terrain, definitions, 10, 1, ids, start, end, FormationStyle::line);
+        world, terrain, definitions, 10, 1, ids, center, facing, FormationSpacing::standard, FormationLayout::line);
     require(plan.size() == 6 &&
                 std::all_of(plan.begin(), plan.end(), [](const auto& s) { return s.valid; }),
             "Every tank gets a valid slot");
@@ -46,25 +48,56 @@ int strategyTestMain() {
                     "Formation slots never overlap");
     std::reverse(ids.begin(), ids.end());
     const auto reordered = planUnitFormation(
-        world, terrain, definitions, 10, 1, ids, start, end, FormationStyle::line);
+        world, terrain, definitions, 10, 1, ids, center, facing, FormationSpacing::standard, FormationLayout::line);
     for (std::size_t i = 0; i < plan.size(); ++i)
         require(plan[i].entity == reordered[i].entity && plan[i].position == reordered[i].position,
                 "Selection iteration order does not change assignments");
     const auto reversed = planUnitFormation(
-        world, terrain, definitions, 10, 1, ids, end, start, FormationStyle::line);
+        world, terrain, definitions, 10, 1, ids, center, facing + 180.F,
+        FormationSpacing::standard, FormationLayout::line);
     require(std::abs(std::abs(std::remainder(
                          reversed.front().facingDegrees - plan.front().facingDegrees, 360.F)) -
                      180) < .01F,
             "Reversing the frontage reverses facing");
     const auto spread = planUnitFormation(
-        world, terrain, definitions, 10, 1, ids, start, end, FormationStyle::spread);
-    require(spread.back().position.z > plan.back().position.z,
-            "Spread uses wider rank spacing at the same frontage");
+        world, terrain, definitions, 10, 1, ids, center, facing, FormationSpacing::wide, FormationLayout::line);
+    const auto tight = planUnitFormation(
+        world, terrain, definitions, 10, 1, ids, center, facing, FormationSpacing::tight, FormationLayout::line);
+    require(glm::length(spread.front().position - spread.back().position) >
+                glm::length(plan.front().position - plan.back().position) &&
+                glm::length(plan.front().position - plan.back().position) >
+                    glm::length(tight.front().position - tight.back().position),
+            "Tight, standard and wide spacing create ordered unit gaps");
+    const auto box = planUnitFormation(world, terrain, definitions, 10, 1, ids, center, facing,
+                                       FormationSpacing::standard, FormationLayout::box);
+    const auto wedge = planUnitFormation(world, terrain, definitions, 10, 1, ids, center, facing,
+                                         FormationSpacing::standard, FormationLayout::v);
+    const glm::vec2 forward{0, 1};
+    const auto depthRange = [&](const auto& slots) {
+        float low = std::numeric_limits<float>::max(), high = std::numeric_limits<float>::lowest();
+        for (const auto& slot : slots) {
+            const float depth = glm::dot(glm::vec2{slot.position.x, slot.position.z}, forward);
+            low = std::min(low, depth); high = std::max(high, depth);
+        }
+        return high - low;
+    };
+    require(std::all_of(box.begin(), box.end(), [](const auto& slot) { return slot.valid; }) &&
+                depthRange(plan) < .01F &&
+                depthRange(box) > 0 &&
+                std::all_of(wedge.begin(), wedge.end(), [](const auto& slot) { return slot.valid; }) &&
+                depthRange(wedge) > 0 &&
+                std::any_of(box.begin(), box.end(), [&](const auto& slot) {
+                    const auto sameUnit = std::find_if(wedge.begin(), wedge.end(), [&](const auto& other) {
+                        return other.entity == slot.entity;
+                    });
+                    return sameUnit != wedge.end() && sameUnit->position != slot.position;
+                }),
+            "Line, Box and V have distinct footprints");
     auto& cover = world.createEntity("storage_silo", "storage_silo", 1);
     definitions.initializeEntity(cover);
     cover.transform.position = plan.front().position;
     const auto repaired = planUnitFormation(
-        world, terrain, definitions, 10, 1, ids, start, end, FormationStyle::line);
+        world, terrain, definitions, 10, 1, ids, center, facing, FormationSpacing::standard, FormationLayout::line);
     require(std::any_of(repaired.begin(), repaired.end(), [](const auto& s) { return s.adjusted; }),
             "Obstructed slots receive bounded local adjustments");
     for (const auto& s : repaired)
@@ -73,7 +106,7 @@ int strategyTestMain() {
                         world, definitions, {s.position.x, s.position.z}, s.radius, s.entity),
                     "Adjusted slots respect actual object footprints");
     require(
-        planUnitFormation(world, terrain, definitions, 10, 2, ids, start, end, FormationStyle::line)
+        planUnitFormation(world, terrain, definitions, 10, 2, ids, center, facing, FormationSpacing::standard, FormationLayout::line)
             .empty(),
         "No command over enemy units");
 
@@ -90,13 +123,17 @@ int strategyTestMain() {
                                             session.mapChunksPerSide(),
                                             1,
                                             ids,
-                                            start,
-                                            end,
-                                            FormationStyle::line);
-    FormationMoveCommand command{ids.front(), ids, start, end, FormationStyle::line, false, false};
+                                            center,
+                                            facing,
+                                            FormationSpacing::standard,
+                                            FormationLayout::line);
+    FormationMoveCommand command{ids.front(), ids, center, facing, FormationSpacing::standard,
+                                 FormationLayout::line, false, false};
     auto wire = CommandCodec::encode({1, 1, command});
     const auto decoded = CommandCodec::decode(wire);
-    require(decoded && std::get<FormationMoveCommand>(decoded->payload).units == ids,
+    require(decoded && std::get<FormationMoveCommand>(decoded->payload).units == ids &&
+                std::get<FormationMoveCommand>(decoded->payload).spacing == FormationSpacing::standard &&
+                std::get<FormationMoveCommand>(decoded->payload).layout == FormationLayout::line,
             "Formation command round-trips over the wire");
     wire.back() = std::byte{2};
     require(!CommandCodec::decode(wire), "Malformed formation flags rejected");
@@ -171,7 +208,7 @@ int strategyTestMain() {
     session.submit({1,++sequence,TacticalOrderCommand{free,{TacticalOrderKind::hold},false}});
     session.advanceTicks();
     (void)session.consumeOrderFeedback();
-    session.submit({1,++sequence,FormationMoveCommand{trapped,{trapped,free},{-15,40},{15,40},FormationStyle::line,false,false}});
+    session.submit({1,++sequence,FormationMoveCommand{trapped,{trapped,free},{0,40},0.F,FormationSpacing::standard,FormationLayout::line,false,false}});
     session.advanceTicks();
     require(session.world().findEntity(trapped)->unitControl.order==UnitOrderKind::holdPosition &&
             session.world().findEntity(trapped)->unitControl.tacticalOrder->kind==TacticalOrderKind::hold,
@@ -186,7 +223,7 @@ int strategyTestMain() {
     session.world().findEntity(droneId)->transform.position={25,6,-20};
     session.submit({1,++sequence,TacticalOrderCommand{droneId,{TacticalOrderKind::hold},false}});
     session.advanceTicks();
-    session.submit({1,++sequence,FormationMoveCommand{droneId,{droneId,free},{-15,40},{15,40},FormationStyle::line,false,true}});
+    session.submit({1,++sequence,FormationMoveCommand{droneId,{droneId,free},{0,40},0.F,FormationSpacing::standard,FormationLayout::line,false,true}});
     session.advanceTicks();
     require(session.world().findEntity(droneId)->unitControl.order==UnitOrderKind::holdPosition,
             "Attack-move formation leaves unarmed units on their existing orders");

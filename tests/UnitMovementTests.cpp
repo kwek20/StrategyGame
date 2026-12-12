@@ -7,6 +7,7 @@
 #include "world/Navigation.hpp"
 #include "world/World.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <iostream>
@@ -40,7 +41,18 @@ int strategyTestMain() {
     turning->transform.rotationDegrees.y = 0;
     require(glm::length(turnLimitedMovement(*turning, {0, -1}, 90, 1.F / 30)) < .001F,
             "A half-turn still pivots before driving");
+    turning->transform.rotationDegrees.y = 0;
+    const glm::vec2 reverse = turnLimitedMovement(*turning, {.8660254F, -.5F}, 90, 1.F / 30);
+    require(reverse.y < 0 && glm::dot(glm::normalize(reverse), glm::vec2{.8660254F, -.5F}) > .1F,
+            "Automated vehicle steering reverses through a rear-quarter turn instead of pausing to pivot");
     Navigation navigation{flat, definitions, 10};
+    World blockedWorld;
+    spawn(blockedWorld, definitions, "storage_silo", {0, 0});
+    Navigation blockedNavigation{flat, definitions, 10};
+    const auto blockedRoute = blockedNavigation.findPath(flat, blockedWorld, {-30, 0, 0}, {0, 0, 0}, .65F, 0);
+    require(!blockedRoute.empty(), "Blocked destinations resolve to the nearest reachable position");
+    require(blockedNavigation.diagnostics().nearestFallbackExpandedNodes <= 2048,
+            "A blocked destination fallback keeps its route search within a bounded node budget");
     for (const auto id : units) {
         auto* unit = world.findEntity(id);
         auto route = findUnitArrivalPath(navigation, world, flat, definitions, 10, *unit, {0, 0, 15});
@@ -49,6 +61,11 @@ int strategyTestMain() {
         unit->unitControl.hasStrategicDestination = true;
         unit->unitControl.strategicDestination = route.back();
     }
+    const auto& pathDiagnostics = navigation.diagnostics();
+    require(pathDiagnostics.directSearches > 0 &&
+                pathDiagnostics.directExpandedNodes < pathDiagnostics.directSearches *
+                    static_cast<std::uint64_t>(navigation.cellsPerSide() * navigation.cellsPerSide()),
+            "Reachable move orders use destination-directed searches instead of sweeping the full map");
     for (std::size_t a = 0; a < units.size(); ++a)
         for (std::size_t b = a + 1; b < units.size(); ++b)
             require(glm::length(world.findEntity(units[a])->unitControl.strategicDestination -
@@ -73,7 +90,23 @@ int strategyTestMain() {
         require(session.submit({1, i + 1, MoveUnitCommand{units[i], {target.x, 0, target.y}}}),
                 "Submit ordinary group movement envelopes");
     // Includes detours around other members; still bounded to thirty simulation seconds.
-    session.advanceTicks(900);
+    std::vector<glm::vec3> previousPositions;
+    std::vector<int> stillRuns(units.size(), 0), longestStillRuns(units.size(), 0);
+    for (const auto id : units) previousPositions.push_back(session.world().findEntity(id)->transform.position);
+    for (int tick = 0; tick < 120; ++tick) {
+        session.advanceTicks(1);
+        for (std::size_t i = 0; i < units.size(); ++i) {
+            const auto position = session.world().findEntity(units[i])->transform.position;
+            stillRuns[i] = glm::length(glm::vec2{position.x - previousPositions[i].x,
+                                                  position.z - previousPositions[i].z}) < .001F
+                               ? stillRuns[i] + 1 : 0;
+            longestStillRuns[i] = std::max(longestStillRuns[i], stillRuns[i]);
+            previousPositions[i] = position;
+        }
+    }
+    require(*std::max_element(longestStillRuns.begin(), longestStillRuns.end()) <= 18,
+            "Automated tank steering keeps route-following pauses below 0.6 seconds");
+    session.advanceTicks(780);
     for (const auto id : units) {
         const auto* unit = session.world().findEntity(id);
         if (unit->unitControl.hasStrategicDestination)

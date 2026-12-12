@@ -2018,7 +2018,8 @@ void Renderer::drawDetailedDebugHud(const CameraView& camera,
                                     const Player* player,
                                     std::uint32_t seed,
                                     std::uint64_t tick,
-                                    std::size_t entityCount) const {
+                                    std::size_t entityCount,
+                                    const std::string& navigationDiagnostics) const {
     renderGraph_.enter(RenderPassKind::userInterface);
     (void)player;
     const auto number = [](float value) {
@@ -2049,6 +2050,7 @@ void Renderer::drawDetailedDebugHud(const CameraView& camera,
                << metric.peakMilliseconds;
         lines.push_back(timing.str());
     }
+    lines.push_back("  navigation: " + navigationDiagnostics);
     const FoundationUpdateDiagnostics& foundationProfile = terrain_.foundationDiagnostics();
     {
         std::ostringstream timing;

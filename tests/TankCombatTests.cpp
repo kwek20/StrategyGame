@@ -424,5 +424,19 @@ int strategyTestMain() {
     require(session.world().findEntity(a)->unitControl.driveSpeed == 0 &&
                 session.world().findEntity(a)->unitControl.directInput == glm::vec2{0},
             "Leaving possession clears throttle and driving momentum");
+    std::tie(a, b) = setup(true);
+    const auto secondAttacker = add(session.world(), definitions, "light_tank", 1,
+                                    anchor + glm::vec2{6, -9});
+    session.advanceTicks();
+    require(session.submit({1, 23, AttackEntityCommand{a, b}}) &&
+                session.submit({1, 24, AttackEntityCommand{secondAttacker, b}}),
+            "Two tanks can receive the same attack order");
+    session.advanceTicks();
+    const auto* first = session.world().findEntity(a);
+    const auto* second = session.world().findEntity(secondAttacker);
+    require(first->unitControl.hasStrategicDestination && second->unitControl.hasStrategicDestination &&
+                glm::length(glm::vec2{first->unitControl.strategicDestination.x - second->unitControl.strategicDestination.x,
+                                      first->unitControl.strategicDestination.z - second->unitControl.strategicDestination.z}) > 5.0F,
+            "Attackers reserve distinct reachable firing positions instead of converging");
     return 0;
 }

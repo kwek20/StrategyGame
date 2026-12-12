@@ -25,7 +25,14 @@ Attack-move retains its original requested destination separately from the tempo
 It resumes after the enemy dies, becomes invalid, exceeds the stance's pursuit limit or disappears
 from current visibility. Defensive attack-move fires from its engagement point and resumes if the
 target leaves range or the shot becomes blocked. Aggressive attack-move can pursue and find a firing
-position within its fixed leash. Hold Fire attack-move travels without automatic engagement.
+position within its fixed leash. A blocked attack-move target with no reachable firing position is
+skipped while the unit resumes its route; it will not immediately reacquire that same target during
+the resumed order. Explicit attacks search for a clear position from the unit's current side first,
+then widen around the target. If none is reachable, the attack ends once and queued orders continue.
+The failed target is excluded from automatic fire until it leaves range or visibility; a new explicit
+attack command clears that exclusion.
+Friendly attackers reserve their committed firing positions so they spread around a target instead
+of converging on the same spot. Hold Fire attack-move travels without automatic engagement.
 Movement and collision retain the shared terrain rules.
 Targets are selected by nearest eligible boundary distance, with entity ID as the stable tie-breaker.
 An explicit target order takes precedence over automatic acquisition. A destroyed explicit target
@@ -98,8 +105,8 @@ last-observed-location behaviour; autonomous pursuit never follows targets throu
 ## Authoritative state and validation
 
 `TacticalOrderCommand` uses variant index 31; `FormationMoveCommand` appends index 32.
-`SetCombatStanceCommand` appends variant index 33. Wire version 17 includes stance commands and
-optional arrival facing and rejects older command streams.
+`SetCombatStanceCommand` appends variant index 33. Wire version 18 includes stance commands,
+formation spacing/layout and optional arrival facing; older command streams are rejected.
 Each mobile unit owns an optional active tactical request, up to 128 queued requests, its engagement
 anchor, engagement flag, combat stance and return phase. The existing unit order and movement destination execute the request;
 transient navigation paths are rebuilt normally. Queues and engagement state participate in saves
@@ -113,4 +120,5 @@ queued targets, cover, idle stances, bounded pursuit/return, Hold Fire overrides
 required stance fields, checksums and command decoding. `key_bindings`
 covers modifier sharing and shifted command shortcuts. `tank_direct_controls` checks the actual
 HUD buttons and Shift order input as well as the existing possession controls. The existing
-`unit_group_movement` and `tank_movement_combat` cases cover the shared movement/attack paths.
+`unit_group_movement` and `tank_movement_combat` cases cover shared movement and combat, including
+distinct firing positions for multiple tanks attacking through cover.

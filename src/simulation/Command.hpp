@@ -107,8 +107,10 @@ struct TacticalOrderCommand {
 struct FormationMoveCommand {
     EntityId entity{};
     std::vector<EntityId> units;
-    glm::vec2 frontStart{}, frontEnd{};
-    FormationStyle style{FormationStyle::loose};
+    glm::vec2 center{};
+    float facingDegrees{};
+    FormationSpacing spacing{FormationSpacing::standard};
+    FormationLayout layout{FormationLayout::box};
     bool queued{};
     bool attackMove{};
 };

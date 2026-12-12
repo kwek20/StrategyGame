@@ -74,6 +74,27 @@ void routeToInteraction(const DefinitionRegistry& definitions,
     }
 }
 
+bool firingDestinationReserved(const World& world,
+                               const DefinitionRegistry& definitions,
+                               const Entity& actor,
+                               glm::vec2 point) {
+    const float actorRadius = collisionRadius(definitions, actor.archetype);
+    for (const auto& other : world.entities()) {
+        if (other.id == actor.id || other.authority.owner != actor.authority.owner ||
+            !other.unitControl || !other.combat || other.unitControl.order != UnitOrderKind::attack ||
+            !primaryWeapon(definitions, other) || other.flight)
+            continue;
+        const glm::vec2 occupied = other.unitControl.hasStrategicDestination
+            ? glm::vec2{other.unitControl.strategicDestination.x, other.unitControl.strategicDestination.z}
+            : glm::vec2{other.transform.position.x, other.transform.position.z};
+        const float separation = actorRadius + collisionRadius(definitions, other.archetype) + .6F;
+        const glm::vec2 delta = point - occupied;
+        if (glm::dot(delta, delta) < separation * separation)
+            return true;
+    }
+    return false;
+}
+
 void clearGatherLoop(Entity& entity) {
     if (!entity.gatherer) return;
     entity.gatherer.sourceTarget = 0;
@@ -695,7 +716,7 @@ void GameSession::apply(const PlayerCommand& command) {
             } else if constexpr (std::is_same_v<Type, FormationMoveCommand>) {
                 if (!players_.find(command.player)) return;
                 const auto slots=planUnitFormation(world_,terrain_,gameplay_,mapChunksPerSide_,command.player,
-                    payload.units,payload.frontStart,payload.frontEnd,payload.style,payload.attackMove);
+                    payload.units,payload.center,payload.facingDegrees,payload.spacing,payload.layout,payload.attackMove);
                 OrderFeedback feedback{command.player};
                 for (const auto& slot:slots) {
                     if (!slot.valid) { feedback.record(OrderOutcome::unreachable); continue; }
@@ -1198,6 +1219,7 @@ std::vector<glm::vec3> GameSession::planMovePath(const Entity& entity, glm::vec3
 bool GameSession::beginTacticalOrder(Entity& entity, const TacticalOrder& order,
                                    std::optional<std::vector<glm::vec3>> preparedPath) {
     auto& unit = entity.unitControl;
+    entity.transient.rejectedAutomaticTarget = 0;
     if (order.kind == TacticalOrderKind::attack) {
         const auto* target = world_.findEntity(order.target);
         // A queued target can die or disappear before its turn. Do not reveal its location.
@@ -1228,6 +1250,13 @@ void GameSession::updateTacticalOrder(Entity& entity, std::vector<EntityId>& des
     const auto* weapon = primaryWeapon(gameplay_, entity);
     const float range = weapon ? stat(entity, GameplayStat::attackRange) : 0;
     const float leash = range * gameplay_.matchRules().aggressivePursuitRangeMultiplier;
+    if (entity.transient.rejectedAutomaticTarget != 0) {
+        const auto* rejected = world_.findEntity(entity.transient.rejectedAutomaticTarget);
+        if (!rejected || !validCombatTarget(gameplay_, players_, entity, *rejected) ||
+            !combatTargetVisible(players_, entity, *rejected, mapChunksPerSide_) ||
+            boundaryClearance(gameplay_, entity, *rejected) > range)
+            entity.transient.rejectedAutomaticTarget = 0;
+    }
     if (unit.tacticalEngaged) {
         const auto* target = world_.findEntity(unit.orderTarget);
         const auto anchor = unit.engagementAnchor;
@@ -1258,6 +1287,7 @@ void GameSession::updateTacticalOrder(Entity& entity, std::vector<EntityId>& des
         const bool stationary = hold || (!aggressive && idle);
         const auto eligible = [&](const Entity& target) {
             return validCombatTarget(gameplay_, players_, entity, target) &&
+                   entity.transient.rejectedAutomaticTarget != target.id &&
                    combatTargetVisible(players_, entity, target, mapChunksPerSide_) &&
                    boundaryClearance(gameplay_, entity, target) <= range &&
                    ((aggressive && !hold) || clearFiringLine(world_, terrain_, gameplay_, entity, target, *weapon));
@@ -1362,20 +1392,20 @@ bool GameSession::orderMove(Entity& entity, glm::vec3 destination, bool exactArr
     return entity.unitControl.hasStrategicDestination;
 }
 
-void GameSession::seekFiringPosition(Entity& actor, const Entity& target, float range) {
+bool GameSession::seekFiringPosition(Entity& actor, const Entity& target, float range) {
     if (actor.unitControl.hasStrategicDestination && actor.transient.navigationGoalEntity == 0)
-        return;
-    if (actor.transient.navigationRetrySeconds > 0)
-        return;
+        return true;
     const auto* weapon = primaryWeapon(gameplay_, actor);
     if (!weapon)
-        return;
+        return false;
     const glm::vec2 center{target.transform.position.x, target.transform.position.z};
     const glm::vec2 origin{actor.transform.position.x, actor.transform.position.z};
     const float radius = collisionRadius(gameplay_, actor.archetype);
     const float distance = radius + collisionRadius(gameplay_, target.archetype) + range * .7F;
     const float base = std::atan2(origin.y - center.y, origin.x - center.x);
     Entity candidate = actor;
+    // Sweep outward from the unit's current side in small angular steps; only then
+    // consider the far side of the target.
     for (int index = 0; index < 16; ++index) {
         const int offset = index % 2 ? (index + 1) / 2 : -index / 2;
         const float angle = base + offset * glm::two_pi<float>() / 16;
@@ -1383,6 +1413,7 @@ void GameSession::seekFiringPosition(Entity& actor, const Entity& target, float 
         if (!MapArea{mapChunksPerSide_}.contains(
                 point, radius + gameplay_.matchRules().terrainEdgeMargin) ||
             overlapsObject(world_, gameplay_, point, radius, actor.id) ||
+            firingDestinationReserved(world_, gameplay_, actor, point) ||
             terrain_.movementCostAt(
                 point.x, point.y, navigationProfile(gameplay_, actor).domains) <= 0)
             continue;
@@ -1411,10 +1442,13 @@ void GameSession::seekFiringPosition(Entity& actor, const Entity& target, float 
         actor.transient.navigationPath = std::move(path);
         actor.transient.navigationWaypoint = 0;
         actor.transient.navigationGoalEntity = 0;
-        return;
+        return true;
     }
     actor.unitControl.hasStrategicDestination = false;
-    actor.transient.navigationRetrySeconds = .5F;
+    actor.transient.navigationPath.clear();
+    actor.transient.navigationWaypoint = 0;
+    actor.transient.navigationRetrySeconds = 0.0F;
+    return false;
 }
 
 void GameSession::updateAttack(Entity& actor, std::vector<EntityId>& destroyed) {
@@ -1437,6 +1471,25 @@ void GameSession::updateAttack(Entity& actor, std::vector<EntityId>& destroyed) 
     }
     actor.combat.lastSeenTarget =
         glm::vec2{target->transform.position.x, target->transform.position.z};
+    const auto abandonUnavailableAttack = [&]() {
+        actor.transient.rejectedAutomaticTarget = target->id;
+        if (actor.unitControl.tacticalEngaged && actor.unitControl.tacticalOrder &&
+            actor.unitControl.tacticalOrder->kind == TacticalOrderKind::attackMove) {
+            const TacticalOrder original = *actor.unitControl.tacticalOrder;
+            stopUnit(actor, false);
+            actor.unitControl.tacticalEngaged = false;
+            orderMove(actor, original.destination, original.facingDegrees.has_value());
+        } else {
+            if (actor.unitControl.tacticalOrder &&
+                actor.unitControl.tacticalOrder->kind == TacticalOrderKind::attack) {
+                OrderFeedback feedback{actor.authority.owner};
+                feedback.record(OrderOutcome::unreachable);
+                orderFeedback_.push_back(feedback);
+            }
+            stopUnit(actor, false);
+            actor.unitControl.tacticalEngaged = false;
+        }
+    };
     const auto* weapon = primaryWeapon(gameplay_, actor);
     const float aimError = aimWeapon(actor,
                                      terrain_,
@@ -1457,6 +1510,15 @@ void GameSession::updateAttack(Entity& actor, std::vector<EntityId>& destroyed) 
         if (!(actor.unitControl.hasStrategicDestination &&
               actor.transient.navigationGoalEntity == 0))
             routeToInteraction(gameplay_, actor, *target, range);
+        if (actor.unitControl.hasStrategicDestination &&
+            firingDestinationReserved(world_, gameplay_, actor,
+                {actor.unitControl.strategicDestination.x, actor.unitControl.strategicDestination.z})) {
+            actor.unitControl.hasStrategicDestination = false;
+            actor.transient.navigationPath.clear();
+            actor.transient.navigationWaypoint = 0;
+            actor.transient.navigationGoalEntity = 0;
+            if (!seekFiringPosition(actor, *target, range)) abandonUnavailableAttack();
+        }
         if (actor.unitControl.tacticalEngaged &&
             glm::length(glm::vec2{actor.unitControl.strategicDestination.x - actor.unitControl.engagementAnchor.x,
                                   actor.unitControl.strategicDestination.z - actor.unitControl.engagementAnchor.z}) >
@@ -1466,7 +1528,7 @@ void GameSession::updateAttack(Entity& actor, std::vector<EntityId>& destroyed) 
     }
     if (!clearFiringLine(world_, terrain_, gameplay_, actor, *target, *weapon)) {
         actor.transient.firingLineBlocked = true;
-        seekFiringPosition(actor, *target, range);
+        if (!seekFiringPosition(actor, *target, range)) abandonUnavailableAttack();
         return;
     }
     actor.unitControl.hasStrategicDestination = false;
@@ -2138,10 +2200,10 @@ void GameSession::simulateTick() {
                     entity.unitControl.order = UnitOrderKind::idle;
             } else {
                 if (turnRate > 0 && chooseLookAhead) {
-                    const auto last = std::min(path.size() - 1, waypointIndex + 4);
+                    const auto last = std::min(path.size() - 1, waypointIndex + 6);
                     for (auto i = last; i > waypointIndex; --i) {
                         const glm::vec2 next{path[i].x, path[i].z};
-                        if (glm::length(next - origin) <= 8.F &&
+                        if (glm::length(next - origin) <= 12.F &&
                             clearUnitRouteSegment(world_, terrain_, gameplay_, entity, origin, next)) {
                             waypointIndex = i;
                             break;
@@ -2216,9 +2278,24 @@ void GameSession::simulateTick() {
                            0.0F &&
                        (flying || !overlapsObject(world_, gameplay_, candidate, radius, entity.id));
             };
-        if (validPosition(current + delta)) {
-            entity.transform.position.x = current.x + delta.x;
-            entity.transform.position.z = current.y + delta.y;
+        glm::vec2 resolvedDelta = delta;
+        bool resolvedPosition = validPosition(current + resolvedDelta);
+        if (!resolvedPosition && !directVehicle && turnRate > 0 &&
+            entity.unitControl.hasStrategicDestination) {
+            // A curved step can clip a corner even when the route is clear. Try shorter swept
+            // steps before stopping the unit for a full turn or waiting for a detour retry.
+            for (float fraction : {.5F, .25F, .125F}) {
+                const glm::vec2 shorter = delta * fraction;
+                if (validPosition(current + shorter)) {
+                    resolvedDelta = shorter;
+                    resolvedPosition = true;
+                    break;
+                }
+            }
+        }
+        if (resolvedPosition) {
+            entity.transform.position.x = current.x + resolvedDelta.x;
+            entity.transform.position.z = current.y + resolvedDelta.y;
         } else if (turnRate<=0 && validPosition(current + glm::vec2{delta.x, 0.0F})) {
             entity.transform.position.x = current.x + delta.x;
         } else if (turnRate<=0 && validPosition(current + glm::vec2{0.0F, delta.y})) {

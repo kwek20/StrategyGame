@@ -1590,9 +1590,9 @@ bool checkPlacementControls(strategy::Renderer& renderer,
         frame();state.update(1.F/30);frame();
         bool valid=true;
         const auto check=[&](bool okay,const char* stage) {if(!okay)std::cerr<<"Formation controls failed: "<<stage<<"\n";valid&=okay;};
-        for(const auto* id:{"formation.loose","formation.line","formation.spread"})
+        for(const auto* id:{"formation.spacing","formation.layout"})
             check(renderer.uiBounds(std::string{"action."}+id).has_value(),id);
-        const auto action=renderer.uiBounds("action.formation.line");
+        const auto action=renderer.uiBounds("action.formation.layout");
         if(!action)return false;
         const glm::vec2 actionPoint{(action->left+action->right)*.5F,(action->top+action->bottom)*.5F};
         motion(actionPoint.x,actionPoint.y);button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_LEFT,actionPoint.x,actionPoint.y);
@@ -1605,12 +1605,21 @@ bool checkPlacementControls(strategy::Renderer& renderer,
             button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_RIGHT,b.x,b.y);frame();state.update(1.F/30);frame();
         };
         const auto a=project({hub.x-12,hub.z-30}),b=project({hub.x+12,hub.z-30});
+        const auto worldA=renderer.screenToTerrain(a.x,a.y,view);
+        const auto worldB=renderer.screenToTerrain(b.x,b.y,view);
+        const glm::vec2 direction{worldB.x-worldA.x,worldB.z-worldA.z};
+        const float expectedFacing=glm::degrees(std::atan2(direction.x,direction.y));
         const auto before=active.stateChecksum();drag(a,b);
         check(active.stateChecksum()==before,"preview does not mutate the simulation");
-        valid&=captureTerrain("formation-frontage-preview.bmp");
+        valid&=captureTerrain("formation-direction-preview.bmp");
         release(b);
         for(auto id:units)check(world.findEntity(id)->unitControl.tacticalOrder &&
             world.findEntity(id)->unitControl.tacticalOrder->facingDegrees.has_value(),"release assigns facing and destination");
+        for(auto id:units) {
+            const auto facing=world.findEntity(id)->unitControl.tacticalOrder->facingDegrees;
+            check(facing && std::abs(std::remainder(*facing-expectedFacing,360.F))<1.F,
+                  "arrival arrow follows the direction of the held pointer");
+        }
         std::vector<glm::vec3> goals;
         for(auto id:units)goals.push_back(world.findEntity(id)->unitControl.tacticalOrder ? world.findEntity(id)->unitControl.tacticalOrder->destination : glm::vec3{0});
         key(SDL_EVENT_KEY_DOWN,SDLK_LSHIFT);drag(b,a);release(a);key(SDL_EVENT_KEY_UP,SDLK_LSHIFT);
@@ -1629,7 +1638,7 @@ bool checkPlacementControls(strategy::Renderer& renderer,
         *world.findEntity(units.front())=std::move(mixedDrone);
         frame();
         for (const auto* actionId : {"order.move_order","order.attack_order","order.hold_position","order.stop",
-                                     "formation.loose","formation.line","formation.spread"})
+                                     "formation.spacing","formation.layout"})
             check(renderer.uiBounds(std::string{"action."}+actionId).has_value(),"mixed selection exposes common orders and formations");
         const auto stanceButton=renderer.uiBounds("action.stance.aggressive");
         check(stanceButton.has_value(),"mixed selection exposes combat stances");
@@ -1664,6 +1673,19 @@ bool checkPlacementControls(strategy::Renderer& renderer,
         key(SDL_EVENT_KEY_DOWN,SDLK_LSHIFT);key(SDL_EVENT_KEY_DOWN,SDLK_K);key(SDL_EVENT_KEY_UP,SDLK_K);
         key(SDL_EVENT_KEY_UP,SDLK_LSHIFT);state.update(1.F/30);frame();
         valid&=captureTerrain("mixed-orders-and-queues.bmp");
+        world.replaceEntities({});state.update(1.F/30);frame();
+        std::vector<unsigned char> beforeOrbit(1280*720*4),afterOrbit(1280*720*4);
+        glReadPixels(0,0,1280,720,GL_RGBA,GL_UNSIGNED_BYTE,beforeOrbit.data());
+        button(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_RIGHT,620,390);
+        SDL_Event orbitMotion{};orbitMotion.type=SDL_EVENT_MOUSE_MOTION;
+        orbitMotion.motion.x=640;orbitMotion.motion.y=390;orbitMotion.motion.xrel=20;
+        state.handleEvent(orbitMotion);
+        button(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_RIGHT,640,390);
+        frame();glReadPixels(0,0,1280,720,GL_RGBA,GL_UNSIGNED_BYTE,afterOrbit.data());
+        std::size_t changedPixels=0;
+        for(std::size_t i=0;i<beforeOrbit.size();++i)
+            if(beforeOrbit[i]!=afterOrbit[i]) ++changedPixels;
+        check(changedPixels>1000,"right-drag rotates the camera when no movable units are selected");
         return valid && noGlErrors("formation controls");
     }
     if (rally) {

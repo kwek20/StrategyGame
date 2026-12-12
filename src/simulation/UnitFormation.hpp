@@ -8,7 +8,8 @@ namespace strategy {
 class World;
 class Terrain;
 class DefinitionRegistry;
-enum class FormationStyle : std::uint8_t { loose, line, spread };
+enum class FormationSpacing : std::uint8_t { tight, standard, wide };
+enum class FormationLayout : std::uint8_t { line, box, v };
 inline constexpr std::size_t maximumFormationUnits = 256;
 struct FormationSlot {
     EntityId entity{};
@@ -26,8 +27,9 @@ struct FormationSlot {
                                                            unsigned chunks,
                                                            PlayerId owner,
                                                            std::vector<EntityId> units,
-                                                           glm::vec2 start,
-                                                           glm::vec2 end,
-                                                           FormationStyle,
+                                                           glm::vec2 center,
+                                                           float facingDegrees,
+                                                           FormationSpacing,
+                                                           FormationLayout,
                                                            bool attackMove = false);
 } // namespace strategy

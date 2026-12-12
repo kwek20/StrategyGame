@@ -137,9 +137,11 @@ See COMBAT_COMMANDS.md for queue, targeting and visibility semantics.
 
 ## Formation placement and camera
 
-Right-drag terrain: draw formation frontage and facing; release to move. Shift queues.
+With units selected, hold right-click at the desired destination and drag toward their arrival
+facing; release to move. Shift queues. With no movable unit selected, right-drag rotates the camera.
 Escape cancels the gesture. Loose/Line/Spread are command-panel buttons.
-Arrow left/right rotates the camera; arrow up/down changes pitch; middle-drag pans.
+Short right-clicks retain contextual commands. Arrow left/right rotates the camera; arrow up/down
+changes pitch; middle-drag pans.
 WASD still pans in the standard preset; the grid preset uses numpad 8/2/4/6.
 Right-click still rotates buildings during placement. See UNIT_FORMATIONS.md.
 

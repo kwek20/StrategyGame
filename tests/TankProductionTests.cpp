@@ -284,6 +284,8 @@ int strategyTestMain() {
                  SetRallyPointCommand{rallyFactory,
                                       glm::vec2{std::numeric_limits<float>::quiet_NaN(), 0}}})),
             "Wire decoder rejects nonfinite rally points");
+    // Put a blocker on the short route so rally following has to steer through a bend.
+    add(session.world(), definitions, "storage_silo", anchor + glm::vec2{17, 4});
     session.world().findEntity(rallyFactory)->production.queue.push_back(waiting);
     require(session.submit(*wire), "Set factory rally point before deployment");
     session.advanceTicks();
@@ -300,11 +302,25 @@ int strategyTestMain() {
     require(glm::length(glm::vec2{firstDestination.x, firstDestination.z} - firstRally) < 3,
             "Rally point uses normal tank navigation toward the requested destination");
     const auto startPosition = session.world().findEntity(firstTank)->transform.position;
-    // Allow a newly deployed hull to pivot (up to two seconds for a half-turn) before driving.
-    session.advanceTicks(90);
+    // Ignore the initial hull pivot; once driving begins, a bend should not cause a long stop.
+    bool hasMoved = false;
+    unsigned stillRun = 0, longestStillRun = 0;
+    for (int sample = 0; sample < 90; ++sample) {
+        const auto before = session.world().findEntity(firstTank)->transform.position;
+        session.advanceTicks();
+        const auto after = session.world().findEntity(firstTank)->transform.position;
+        if (glm::length(after - before) > .001F) {
+            hasMoved = true;
+            longestStillRun = std::max(longestStillRun, stillRun);
+            stillRun = 0;
+        } else if (hasMoved) ++stillRun;
+    }
+    longestStillRun = std::max(longestStillRun, stillRun);
     require(glm::length(session.world().findEntity(firstTank)->transform.position - startPosition) >
                 .5F,
             "New tank actually travels toward its rally point");
+    require(longestStillRun <= 18,
+            "Automated tank rally movement keeps rolling through a clear route bend");
     const glm::vec2 nextRally = anchor + glm::vec2{-25, 0};
     require(session.submit({1, 101, SetRallyPointCommand{rallyFactory, nextRally}}),
             "Move rally point");
